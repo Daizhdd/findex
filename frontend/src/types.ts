@@ -1,0 +1,145 @@
+export interface TagItem {
+  id: number
+  name: string
+  color: string
+  count?: number
+  source?: string
+}
+
+export interface MountItem {
+  id: number
+  path: string
+  name: string
+  enabled: boolean
+  fold_projects: boolean
+  ignore_patterns: string[]
+  last_scanned_at: number | null
+  file_count: number
+  project_count: number
+  total_size: number
+  created_at: number
+}
+
+export interface EntryItem {
+  id: number
+  mount_id: number
+  mount_name: string
+  mount_path: string
+  path: string
+  rel_path: string
+  parent_dir: string
+  name: string
+  ext: string
+  is_project: boolean
+  project_type: string
+  project_file_count: number
+  category: string
+  size: number
+  mtime: number
+  ctime: number
+  quick_hash: string
+  full_hash: string
+  starred: boolean
+  note: string
+  indexed_at: number
+  tags: TagItem[]
+}
+
+export interface SmartCollectionRules {
+  categories?: string[]
+  exts?: string[]
+  name_contains?: string
+  path_contains?: string
+  min_size?: number | null
+  max_size?: number | null
+  modified_within_days?: number | null
+  only_projects?: boolean | null
+  only_starred?: boolean | null
+  tag_names?: string[]
+}
+
+export interface SmartCollection {
+  id: number
+  name: string
+  icon: string
+  description: string
+  rules: SmartCollectionRules
+  count: number
+  created_at: number
+}
+
+export interface CategoryStat {
+  category: string
+  count: number
+  size: number
+}
+
+export interface OverviewStats {
+  total_entries: number
+  total_projects: number
+  total_files: number
+  total_size: number
+  starred_count: number
+  categories: CategoryStat[]
+}
+
+export interface WatcherStatus {
+  running: boolean
+  watched_mounts: number
+  pending_syncs: number
+  events_handled: number
+  last_event_at: number | null
+}
+
+export interface ActivityLog {
+  id: number
+  event_type: string
+  message: string
+  detail: string
+  created_at: number
+}
+
+export interface OverviewData {
+  stats: OverviewStats
+  category_meta: Record<string, { label: string; description: string }>
+  mounts: MountItem[]
+  collections: SmartCollection[]
+  tags: TagItem[]
+  watcher: WatcherStatus
+  activities: ActivityLog[]
+}
+
+export interface EntryPreview {
+  kind: 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'project' | 'none'
+  url?: string
+  content?: string
+  truncated?: boolean
+  children?: { name: string; is_dir: boolean }[]
+  reason?: string
+}
+
+export interface DuplicateGroup {
+  hash: string
+  size: number
+  wasted_size: number
+  count: number
+  items: EntryItem[]
+}
+
+export interface HealthCheckupData {
+  duplicate_groups: DuplicateGroup[]
+  duplicate_group_count: number
+  total_wasted_size: number
+  largest_files: EntryItem[]
+  protected_projects: EntryItem[]
+  protected_project_count: number
+}
+
+export type NavSection =
+  | { type: 'all' }
+  | { type: 'starred' }
+  | { type: 'category'; category: string }
+  | { type: 'collection'; collectionId: number }
+  | { type: 'tag'; tagId: number }
+  | { type: 'mount'; mountId: number }
+  | { type: 'health' }
