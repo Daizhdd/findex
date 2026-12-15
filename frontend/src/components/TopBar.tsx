@@ -1,15 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDownUp,
-  FolderOutput,
-  FolderPlus,
-  LayoutGrid,
-  List,
-  Moon,
-  RefreshCw,
-  Search,
-  Sun,
-  X,
+  ArrowDown, ArrowUp, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid,
+  List, Moon, PanelLeft, RefreshCw, Search, Sun, X,
 } from 'lucide-react'
 
 interface TopBarProps {
@@ -25,171 +17,224 @@ interface TopBarProps {
   theme: 'light' | 'dark'
   onToggleTheme: () => void
   onScanAll: () => void
-  isScanningAll: boolean
+  scanning: boolean
   onOpenMountModal: () => void
   onOpenMirrorModal: () => void
-  showFileControls: boolean
+  health: boolean
+  hasMounts: boolean
+  narrow: boolean
+  sidebarOpen: boolean
+  onToggleSidebar: () => void
+  shortcutsEnabled: boolean
+  busy: boolean
 }
 
 export function TopBar({
-  title,
-  subtitle,
-  search,
-  onSearchChange,
-  viewMode,
-  onViewModeChange,
-  sortBy,
-  sortDir,
-  onSortChange,
-  theme,
-  onToggleTheme,
-  onScanAll,
-  isScanningAll,
-  onOpenMountModal,
-  onOpenMirrorModal,
-  showFileControls,
+  title, subtitle, search, onSearchChange, viewMode, onViewModeChange,
+  sortBy, sortDir, onSortChange, theme, onToggleTheme, onScanAll, scanning,
+  onOpenMountModal, onOpenMirrorModal, health, hasMounts,
+  narrow, sidebarOpen, onToggleSidebar, shortcutsEnabled, busy,
 }: TopBarProps) {
+  const showFileControls = hasMounts && !health
   const inputRef = useRef<HTMLInputElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
+  const [more, setMore] = useState(false)
+  const themeLabel = theme === 'light' ? '切换到深色' : '切换到浅色'
+  const sidebarLabel = sidebarOpen ? '收起侧边栏' : '展开侧边栏'
+  const direction = sortDir === 'desc' ? '当前降序，切换为升序' : '当前升序，切换为降序'
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if (!more) return
+    const closeOutside = (e: Event) => {
+      if (!menu.current?.contains(e.target as Node)) setMore(false)
+    }
+    const close = () => setMore(false)
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    window.addEventListener('resize', close)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('focusin', closeOutside)
+      window.removeEventListener('resize', close)
+    }
+  }, [more])
+
+  function perform(action: () => void) {
+    if (more) {
+      setMore(false)
+      menuTrigger.current?.focus()
+    }
+    action()
+  }
+
+  useEffect(() => {
+    if (!shortcutsEnabled) return
+    const keydown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (target?.closest('dialog, [role="dialog"], select, textarea, audio, video') || target?.isContentEditable) return
+      if (target?.tagName === 'INPUT' && target !== inputRef.current) return
+      if (more && e.key === 'Escape') {
         e.preventDefault()
-        inputRef.current?.focus()
-      } else if (
-        e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
+        setMore(false)
+        menuTrigger.current?.focus()
+        return
+      }
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key.toLowerCase() === 'b' && !e.repeat && target !== inputRef.current) {
         e.preventDefault()
-        inputRef.current?.focus()
+        setMore(false)
+        onToggleSidebar()
+        return
+      }
+      const find = mod ? e.key.toLowerCase() === 'k' : e.key === '/' && target !== inputRef.current
+      if (find && inputRef.current) {
+        e.preventDefault()
+        setMore(false)
+        inputRef.current.focus()
+        inputRef.current.select()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [shortcutsEnabled, more, onToggleSidebar])
 
   return (
-    <header className="h-[60px] shrink-0 px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-4">
-      {/* Left Title */}
-      <div className="min-w-0 flex items-baseline gap-2.5">
-        <h1 className="font-display text-[18px] font-semibold text-[var(--ink-primary)] truncate">
-          {title}
-        </h1>
-        <span className="text-[12px] text-[var(--ink-muted)] truncate hidden sm:inline">
-          {subtitle}
-        </span>
+    <header className="shrink-0">
+      <div className="flex h-[66px] items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[var(--gutter)] max-sm:h-[60px] max-sm:gap-1.5">
+        <button className="shell-icon -ml-2" aria-label={sidebarLabel} title={sidebarLabel + ' (Ctrl+B)'}
+          aria-expanded={sidebarOpen} aria-controls={sidebarOpen ? 'sidebar' : undefined}
+          aria-keyshortcuts="Control+B Meta+B" onClick={onToggleSidebar}>
+          <PanelLeft size={18} />
+        </button>
+
+        {showFileControls ? (
+          <div className="flex h-9 min-w-0 max-w-[480px] flex-1 items-center gap-2 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-3 pr-1 transition-[box-shadow,border-color] focus-within:border-[var(--accent)] focus-within:ring-[3px] focus-within:ring-[var(--accent-ring)] max-sm:h-[38px]">
+            <Search size={16} className="shrink-0 text-[var(--ink-muted)]" />
+            <input
+              ref={inputRef}
+              type="text"
+              inputMode="search"
+              autoComplete="off"
+              aria-keyshortcuts="Control+K Meta+K /"
+              aria-label="搜索文件名、路径、备注或标签"
+              title="搜索文件名、路径、备注或标签 (Ctrl+K 或 /)"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  if (search) onSearchChange('')
+                  else e.currentTarget.blur()
+                } else if (e.key === 'Enter' && !busy) {
+                  document.querySelector<HTMLElement>('main [data-file-primary]')?.focus()
+                }
+              }}
+              placeholder={narrow ? '搜索档案' : '搜索文件名、路径、备注或标签'}
+              className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-[var(--ink-muted)] focus:outline-none"
+            />
+            {search ? (
+              <button aria-label="清除搜索" title="清除搜索 (Esc)"
+                className="shell-icon size-7 rounded-md"
+                onClick={() => { onSearchChange(''); inputRef.current?.focus() }}>
+                <X size={15} />
+              </button>
+            ) : (
+              <kbd className="shell-key mr-1.5 max-md:hidden">Ctrl K</kbd>
+            )}
+          </div>
+        ) : (
+          <span className="truncate text-[13px] text-[var(--ink-secondary)]">拾序 · 本地档案库</span>
+        )}
+
+        <div ref={menu} className="relative ml-auto shrink-0">
+          <button
+            className="shell-icon sm:hidden"
+            title="更多操作" aria-label="更多操作" aria-expanded={more} aria-controls="toolbar-actions"
+            onClick={() => setMore(!more)}
+          >
+            <Ellipsis size={20} />
+          </button>
+          <div id="toolbar-actions" className={more ? 'toolbar-actions flex' : 'toolbar-actions hidden sm:flex'}>
+            {showFileControls && (
+              <button className="shell-button" onClick={() => perform(onOpenMirrorModal)}
+                title="预览并导出当前筛选的全部匹配项" aria-label="导出镜像">
+                <FolderOutput size={16} />
+                <span className="sm:max-[1050px]:hidden">导出镜像</span>
+              </button>
+            )}
+            {hasMounts && (
+              <button className="shell-button" onClick={() => perform(onScanAll)} disabled={scanning}
+                title="重新扫描全部挂载目录" aria-label="同步索引">
+                <RefreshCw size={15} className={scanning ? 'animate-spin text-[var(--accent)]' : ''} />
+                <span className="sm:max-[1050px]:hidden">{scanning ? '同步中…' : '同步索引'}</span>
+              </button>
+            )}
+            <button className="shell-button" title={themeLabel} aria-label={themeLabel} onClick={() => perform(onToggleTheme)}>
+              {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
+              <span className="sm:hidden">{themeLabel}</span>
+            </button>
+          </div>
+        </div>
+        <button className="shell-button primary max-[460px]:w-[38px]"
+          onClick={onOpenMountModal} title="挂载目录" aria-label="挂载目录">
+          <FolderPlus size={17} className="shrink-0" />
+          <span className="max-[460px]:hidden">挂载目录</span>
+        </button>
       </div>
 
-      {/* Center Search */}
-      {showFileControls && (
-        <div className="flex-1 max-w-md relative">
-          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="搜索文件名、路径、备注或标签... ( / )"
-            className="w-full h-9 pl-9 pr-8 rounded-lg text-[13px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] transition-all"
-          />
-          {search && (
-            <button
-              onClick={() => onSearchChange('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+      {(hasMounts || health) && (
+        <div className="flex items-center justify-between gap-3 px-[var(--gutter)] pt-5 max-sm:pt-3">
+          <div className="flex min-w-0 items-baseline gap-x-3 max-[1120px]:flex-col">
+            <h1 className="max-w-full truncate text-[23px] font-semibold tracking-tight max-sm:text-[19px]" title={title}>
+              {title}
+            </h1>
+            {subtitle && (
+              <span role="status" className="min-w-0 max-w-full truncate text-[12.5px] text-[var(--ink-muted)] tabular-nums max-sm:text-[11px]" title={subtitle}>
+                {subtitle}
+              </span>
+            )}
+          </div>
+
+          {showFileControls && (
+            <div className="flex shrink-0 items-center gap-3 max-sm:gap-1">
+              <div className="flex items-center gap-0.5">
+                <div className="relative">
+                  <select
+                    aria-label="排序方式"
+                    value={sortBy}
+                    onChange={(e) => onSortChange(e.target.value as TopBarProps['sortBy'], sortDir)}
+                    className="h-8 appearance-none rounded-lg bg-transparent pl-2 pr-6 text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] max-sm:h-9 max-[480px]:pl-1 max-[480px]:pr-4 max-[480px]:text-[12px]"
+                  >
+                    <option value="mtime">修改时间</option>
+                    <option value="size">文件大小</option>
+                    <option value="name">文件名称</option>
+                  </select>
+                  <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2 text-[var(--ink-muted)] max-[480px]:right-0" />
+                </div>
+                <button aria-label={direction} onClick={() => onSortChange(sortBy, sortDir === 'desc' ? 'asc' : 'desc')}
+                  className="shell-icon w-7" title={direction}>
+                  {sortDir === 'desc' ? <ArrowDown size={15} /> : <ArrowUp size={15} />}
+                </button>
+              </div>
+              <div className="flex rounded-[9px] bg-[var(--bg-hover)] p-[3px]" role="group" aria-label="档案视图">
+                {(['grid', 'list'] as const).map((mode) => {
+                  const label = mode === 'grid' ? '网格视图' : '列表视图'
+                  return (
+                    <button key={mode} aria-label={label} title={label} aria-pressed={mode === viewMode}
+                      className="shell-icon h-7 w-9 rounded-[6px] aria-pressed:bg-[var(--bg-elevated)] aria-pressed:text-[var(--ink-primary)] aria-pressed:shadow-[var(--shadow-card)] max-sm:size-8"
+                      onClick={() => onViewModeChange(mode)}>
+                      {mode === 'grid' ? <LayoutGrid size={16} /> : <List size={17} />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
           )}
         </div>
       )}
-
-      {/* Right Controls */}
-      <div className="flex items-center gap-2 shrink-0">
-        {showFileControls && (
-          <>
-            <div className="hidden md:flex items-center gap-1 px-2 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[12px] text-[var(--ink-secondary)]">
-              <ArrowDownUp className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-              <select
-                value={sortBy}
-                onChange={(e) => onSortChange(e.target.value as 'mtime' | 'size' | 'name', sortDir)}
-                className="bg-transparent focus:outline-none cursor-pointer pr-1"
-              >
-                <option value="mtime">修改时间</option>
-                <option value="size">文件体积</option>
-                <option value="name">名称排序</option>
-              </select>
-              <button
-                onClick={() => onSortChange(sortBy, sortDir === 'desc' ? 'asc' : 'desc')}
-                className="px-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
-                title={sortDir === 'desc' ? '当前降序，点击切换升序' : '当前升序，点击切换降序'}
-              >
-                {sortDir === 'desc' ? '↓' : '↑'}
-              </button>
-            </div>
-
-            <div className="flex items-center p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-              <button
-                onClick={() => onViewModeChange('grid')}
-                title="卡片网格视图"
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewMode === 'grid'
-                    ? 'bg-[var(--bg-elevated)] text-[var(--accent)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onViewModeChange('list')}
-                title="紧凑列表视图"
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewMode === 'list'
-                    ? 'bg-[var(--bg-elevated)] text-[var(--accent)] shadow-xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <button
-              onClick={onOpenMirrorModal}
-              title="将当前虚拟分类导出为 Windows 无损镜像文件夹"
-              className="hidden lg:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-            >
-              <FolderOutput className="w-3.5 h-3.5" />
-              <span>无损镜像</span>
-            </button>
-          </>
-        )}
-
-        <button
-          onClick={onScanAll}
-          disabled={isScanningAll}
-          title="重新扫描全部挂载目录"
-          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isScanningAll ? 'animate-spin text-[var(--accent)]' : ''}`} />
-          <span className="hidden sm:inline">同步索引</span>
-        </button>
-
-        <button
-          onClick={onOpenMountModal}
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium transition-colors cursor-pointer"
-        >
-          <FolderPlus className="w-3.5 h-3.5" />
-          <span>挂载目录</span>
-        </button>
-
-        <button
-          onClick={onToggleTheme}
-          title={theme === 'light' ? '切换到炭墨暗色主题' : '切换到暖岩纸白主题'}
-          className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-        >
-          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-        </button>
-      </div>
     </header>
   )
 }

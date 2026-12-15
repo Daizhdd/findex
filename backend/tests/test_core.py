@@ -61,7 +61,8 @@ def test_full_zero_intrusion_lifecycle(tmp_path: Path) -> None:
     db_file = tmp_path / "test_findex.db"
     app = create_app(db_path=db_file, enable_watcher=False)
 
-    with TestClient(app) as client:
+    origin = "http://127.0.0.1:8765"
+    with TestClient(app, base_url=origin, headers={"Origin": origin}) as client:
         # 1. Mount & scan
         resp = client.post(
             "/api/mounts",

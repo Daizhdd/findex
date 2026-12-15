@@ -19,15 +19,17 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 pytest -v
-uvicorn app.main:app --reload --port 8765
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8765 --no-proxy-headers
 ```
 
 ### 前端（Node.js 20+）
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
+
+开发时请使用 Vite 的同源 `/api` 代理。后端测试请参照 [test_core.py](./backend/tests/test_core.py) 指定回环 `base_url` 和匹配的 `Origin`，并使用临时数据库。详见[本机启动与 API 访问](./docs/local-access.md)。
 
 提交 PR 前请确认以下两项均无报错：
 - `pytest -v`（后端测试全绿）

@@ -59,14 +59,19 @@ class SmartCollectionUpdate(BaseModel):
     rules: SmartCollectionRules | None = None
 
 
-class MirrorExportRequest(BaseModel):
+class MirrorExportRequest(BaseModel, extra="forbid"):
     target_dir: str = Field(..., min_length=1)
     mode: Literal["shortcut", "hardlink"] = "shortcut"
     group_by: Literal["category", "flat", "tag"] = "category"
     collection_id: int | None = None
     category: str | None = None
     mount_id: int | None = None
+    q: str = ""
+    tag_id: int | None = None
+    starred: bool | None = None
     clean_previous: bool = True
+    preview: bool = False
+    preview_token: str | None = None
 
 
 class ActionRequest(BaseModel):

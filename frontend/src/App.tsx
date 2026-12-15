@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FolderPlus, Layers, ShieldCheck, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Star } from 'lucide-react'
 import { api } from './api'
+import { useEntries } from './useEntries'
 import { CollectionModal } from './components/CollectionModal'
 import { DetailDrawer } from './components/DetailDrawer'
 import { FileGrid } from './components/FileGrid'
@@ -14,36 +15,72 @@ import { TopBar } from './components/TopBar'
 import type { EntryItem, NavSection, OverviewData } from './types'
 import { CATEGORY_STYLE, formatBytes } from './utils'
 
-export default function App() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('findex-theme')
-    return saved === 'dark' ? 'dark' : 'light'
+// Save cosmetic preferences only. Paths, selections and search terms stay in memory.
+function usePreference<T extends string>(key: string, allowed: readonly T[], fallback: T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = localStorage.getItem(key)
+      return allowed.find((item) => item === saved) ?? fallback
+    } catch {
+      return fallback
+    }
   })
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, value)
+    } catch {
+      // Browsing with storage blocked should still work for the current session.
+    }
+  }, [key, value])
+  return [value, setValue] as const
+}
+
+const NAV_BREAKPOINT = '(max-width: 899px)'
+
+export default function App() {
+  const [theme, setTheme] = usePreference('findex-theme', ['light', 'dark'], 'light')
+  const [desktopNav, setDesktopNav] = usePreference('findex-sidebar', ['open', 'closed'], 'open')
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NAV_BREAKPOINT).matches)
+  const [mobileNav, setMobileNav] = useState(false)
+  const sidebarOpen = narrow ? mobileNav : desktopNav === 'open'
+  const toggleNav = useCallback(() => {
+    if (narrow) setMobileNav((open) => !open)
+    else setDesktopNav((state) => state === 'open' ? 'closed' : 'open')
+  }, [narrow, setDesktopNav])
+
+  useEffect(() => {
+    const media = window.matchMedia(NAV_BREAKPOINT)
+    const update = () => {
+      setMobileNav(false)
+      setNarrow(media.matches)
+    }
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
   const [overview, setOverview] = useState<OverviewData | null>(null)
   const [activeNav, setActiveNav] = useState<NavSection>({ type: 'all' })
-  const [entries, setEntries] = useState<EntryItem[]>([])
-  const [totalEntries, setTotalEntries] = useState(0)
-  const [loadingEntries, setLoadingEntries] = useState(false)
+  const [overviewError, setOverviewError] = useState('')
+  const overviewRequest = useRef<AbortController | null>(null)
+  const listContainer = useRef<HTMLElement>(null)
 
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
-  const [sortBy, setSortBy] = useState<'mtime' | 'size' | 'name'>('mtime')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const [viewMode, setViewMode] = usePreference('findex-view', ['grid', 'list'], 'grid')
+  const [sortBy, setSortBy] = usePreference('findex-sort', ['mtime', 'size', 'name'], 'mtime')
+  const [sortDir, setSortDir] = usePreference('findex-order', ['asc', 'desc'], 'desc')
 
   const [selectedEntry, setSelectedEntry] = useState<EntryItem | null>(null)
   const [quickLookEntry, setQuickLookEntry] = useState<EntryItem | null>(null)
   const [showMountModal, setShowMountModal] = useState(false)
-  const [defaultMountPath, setDefaultMountPath] = useState('')
   const [showCollectionModal, setShowCollectionModal] = useState(false)
   const [showMirrorModal, setShowMirrorModal] = useState(false)
   const [scanningMountId, setScanningMountId] = useState<number | null>(null)
   const [isScanningAll, setIsScanningAll] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
-    localStorage.setItem('findex-theme', theme)
   }, [theme])
 
   useEffect(() => {
@@ -62,70 +99,73 @@ export default function App() {
   }, [toast])
 
   const fetchOverview = useCallback(async () => {
+    overviewRequest.current?.abort()
+    const controller = new AbortController()
+    overviewRequest.current = controller
     try {
-      const data = await api.getOverview()
+      const data = await api.getOverview(controller.signal)
+      if (controller.signal.aborted) return
       setOverview(data)
-    } catch {
-      // backend might be restarting
+      setOverviewError('')
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setOverviewError(err instanceof Error ? err.message : '无法连接本地索引服务')
+      }
     }
   }, [])
 
-  const fetchEntries = useCallback(async () => {
-    if (activeNav.type === 'health') return
-    setLoadingEntries(true)
-    try {
-      const params: Record<string, string | number | boolean | undefined> = {
-        q: debouncedSearch,
-        sort_by: sortBy,
-        sort_dir: sortDir,
-        limit: 200,
-      }
-      if (activeNav.type === 'category') params.category = activeNav.category
-      if (activeNav.type === 'collection') params.collection_id = activeNav.collectionId
-      if (activeNav.type === 'tag') params.tag_id = activeNav.tagId
-      if (activeNav.type === 'mount') params.mount_id = activeNav.mountId
-      if (activeNav.type === 'starred') params.starred = true
-
-      const res = await api.listEntries(params)
-      setEntries(res.items)
-      setTotalEntries(res.total)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : '加载文件列表失败')
-    } finally {
-      setLoadingEntries(false)
-    }
-  }, [activeNav, debouncedSearch, sortBy, sortDir, notify])
-
   useEffect(() => {
     fetchOverview()
+    const poll = () => {
+      if (!document.hidden) fetchOverview()
+    }
+    const timer = setInterval(poll, 15000)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      overviewRequest.current?.abort()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
+    }
   }, [fetchOverview])
 
-  useEffect(() => {
-    fetchEntries()
-  }, [fetchEntries])
+  // A scan may replace a file without changing the total count.
+  const indexVersion = overview
+    ? JSON.stringify(overview.mounts.map((m) => [m.id, m.enabled, m.last_scan_attempt_at, m.last_scanned_at]))
+    : null
+  const { entries, totalEntries, listError, loadingEntries, refresh, loadMore, queryKey } =
+    useEntries(activeNav, debouncedSearch, sortBy, sortDir, indexVersion)
+  const health = activeNav.type === 'health'
 
-  // Gentle periodic refresh to reflect background Watchdog updates
   useEffect(() => {
-    const timer = setInterval(() => {
-      fetchOverview()
-    }, 15000)
-    return () => clearInterval(timer)
-  }, [fetchOverview])
+    if (listContainer.current) listContainer.current.scrollTop = 0
+    setSelectedEntry(null)
+    setQuickLookEntry(null)
+  }, [queryKey, health])
 
-  const refreshAll = useCallback(async () => {
-    await Promise.all([fetchOverview(), fetchEntries()])
-  }, [fetchOverview, fetchEntries])
+  useEffect(() => {
+    if (health || loadingEntries || listError) return
+    const reconcile = (current: EntryItem | null) =>
+      current ? entries.find((e) => e.id === current.id) ?? null : null
+    setSelectedEntry(reconcile)
+    setQuickLookEntry(reconcile)
+  }, [entries, health, loadingEntries, listError])
+
+  const refreshAll = useCallback(() => {
+    refresh()
+    return fetchOverview()
+  }, [fetchOverview, refresh])
 
   const handleScanMount = async (mountId: number) => {
     setScanningMountId(mountId)
     try {
       const res = await api.scanMount(mountId)
-      notify(
-        `同步完成：${res.scanned_files} 文件，${res.folded_projects} 折叠工程 (${res.duration_ms}ms)`,
-      )
-      await refreshAll()
+      notify(res.error || res.partial
+        ? `同步未完成：${res.error || '请查看目录状态'}`
+        : `同步完成：${res.scanned_files} 文件，${res.folded_projects} 折叠工程 (${res.duration_ms}ms)`)
+      await fetchOverview()
     } catch (err) {
       notify(err instanceof Error ? err.message : '扫描失败')
+      await fetchOverview()
     } finally {
       setScanningMountId(null)
     }
@@ -134,9 +174,16 @@ export default function App() {
   const handleScanAll = async () => {
     setIsScanningAll(true)
     try {
-      await api.scanAll()
-      notify('全部挂载目录已完成零侵入增量同步')
-      await refreshAll()
+      const { results } = await api.scanAll()
+      const failed = results.filter((r) => r.error || ('partial' in r && r.partial))
+      if (failed.length) {
+        const first = failed[0]
+        const name = overview?.mounts.find((m) => m.id === first.mount_id)?.name || '目录'
+        notify(`${failed.length}/${results.length} 个目录同步未完成。${name}：${first.error || '请重试'}`)
+      } else {
+        notify(results.length ? `已同步 ${results.length} 个目录` : '暂无启用的挂载目录')
+      }
+      await fetchOverview()
     } catch (err) {
       notify(err instanceof Error ? err.message : '同步失败')
     } finally {
@@ -145,34 +192,47 @@ export default function App() {
   }
 
   const handleDeleteMount = async (mountId: number, name: string) => {
-    if (!confirm(`确定移除挂载「${name}」吗？\n放心，这只会清除索引记录，绝不会删除原文件夹。`)) {
+    if (!confirm(`确定移除挂载「${name}」吗？\n会清除此目录的索引、星标、标签关联和备注（含失联条目），无法撤销。原文件不受影响。`)) {
       return
     }
-    await api.deleteMount(mountId)
-    if (activeNav.type === 'mount' && activeNav.mountId === mountId) {
-      setActiveNav({ type: 'all' })
+    try {
+      await api.deleteMount(mountId)
+      setActiveNav((nav) => nav.type === 'mount' && nav.mountId === mountId ? { type: 'all' } : nav)
+      setSelectedEntry((e) => e?.mount_id === mountId ? null : e)
+      notify(`已移除挂载「${name}」`)
+      await fetchOverview()
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '移除挂载失败')
     }
-    if (selectedEntry?.mount_id === mountId) setSelectedEntry(null)
-    notify(`已移除挂载「${name}」`)
-    await refreshAll()
   }
 
   const handleDeleteCollection = async (collectionId: number, name: string) => {
     if (!confirm(`确定删除智能合集「${name}」吗？原文件不受任何影响。`)) return
-    await api.deleteCollection(collectionId)
-    if (activeNav.type === 'collection' && activeNav.collectionId === collectionId) {
-      setActiveNav({ type: 'all' })
+    try {
+      await api.deleteCollection(collectionId)
+      setActiveNav((nav) =>
+        nav.type === 'collection' && nav.collectionId === collectionId ? { type: 'all' } : nav)
+      notify(`已删除智能合集「${name}」`)
+      await fetchOverview()
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '删除智能合集失败')
     }
-    notify(`已删除智能合集「${name}」`)
-    await fetchOverview()
+  }
+
+  // A delayed blur/save for A must not reopen A after the user chose B.
+  const handleEntryUpdated = (updated: EntryItem) => {
+    const replace = (current: EntryItem | null) => current?.id === updated.id ? updated : current
+    setSelectedEntry(replace)
+    setQuickLookEntry(replace)
+    refreshAll()
   }
 
   const handleToggleStar = async (entry: EntryItem) => {
-    const updated = await api.updateEntry(entry.id, { starred: !entry.starred })
-    setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)))
-    if (selectedEntry?.id === updated.id) setSelectedEntry(updated)
-    if (quickLookEntry?.id === updated.id) setQuickLookEntry(updated)
-    fetchOverview()
+    try {
+      handleEntryUpdated(await api.updateEntry(entry.id, { starred: !entry.starred }))
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '更新星标失败')
+    }
   }
 
   const openQuickLook = useCallback((entry: EntryItem) => {
@@ -180,92 +240,43 @@ export default function App() {
     setQuickLookEntry(entry)
   }, [])
 
-  const stepEntry = useCallback(
-    (delta: number, syncQuickLook: boolean) => {
-      if (entries.length === 0) return
-      const anchor = quickLookEntry || selectedEntry
-      const currentIdx = anchor ? entries.findIndex((e) => e.id === anchor.id) : -1
-      const nextIdx =
-        currentIdx === -1
-          ? delta > 0
-            ? 0
-            : entries.length - 1
-          : (currentIdx + delta + entries.length) % entries.length
-      const nextItem = entries[nextIdx]
-      setSelectedEntry(nextItem)
-      if (syncQuickLook) {
-        setQuickLookEntry(nextItem)
-      }
-    },
-    [entries, quickLookEntry, selectedEntry],
-  )
+  const stepEntry = useCallback((delta: number, syncQuickLook: boolean) => {
+    if (!entries.length) return
+    const anchor = quickLookEntry ?? selectedEntry
+    const index = entries.findIndex((entry) => entry.id === anchor?.id)
+    const next = index < 0
+      ? delta > 0 ? 0 : entries.length - 1
+      : (index + delta + entries.length) % entries.length
+    setSelectedEntry(entries[next])
+    if (syncQuickLook) setQuickLookEntry(entries[next])
+  }, [entries, quickLookEntry, selectedEntry])
 
-  // Global QuickLook (Space) & Arrow Key Navigation
+  const shortcutsEnabled = !showMountModal && !showCollectionModal && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (showMountModal || showCollectionModal || showMirrorModal) return
-      if (activeNav.type === 'health') return
-
-      const target = e.target as HTMLElement | null
-      const tag = target?.tagName || ''
-      const isTyping =
-        tag === 'INPUT' ||
-        tag === 'TEXTAREA' ||
-        tag === 'SELECT' ||
-        Boolean(target?.isContentEditable)
-      if (isTyping) return
-
-      if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        // Don't hijack space when native audio/video controls are focused
-        if (tag === 'AUDIO' || tag === 'VIDEO') return
-        if (entries.length === 0) return
+    if (!shortcutsEnabled) return
+    const keydown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+      const target = e.target instanceof HTMLElement ? e.target : null
+      // Each file button and dialog handles its own keys first. Never intercept
+      // spaces, arrows or IME escape from media controls and editable fields.
+      if (target?.closest('dialog, [role="dialog"], input, select, textarea, video, audio') || target?.isContentEditable) return
+      if (e.key === 'Escape' && selectedEntry) {
         e.preventDefault()
-        if (quickLookEntry) {
-          setQuickLookEntry(null)
-        } else {
-          const toShow = selectedEntry || entries[0]
-          setSelectedEntry(toShow)
-          setQuickLookEntry(toShow)
-        }
+        setSelectedEntry(null)
         return
       }
-
-      if (e.key === 'Escape') {
-        if (quickLookEntry) {
-          e.preventDefault()
-          setQuickLookEntry(null)
-        } else if (selectedEntry) {
-          e.preventDefault()
-          setSelectedEntry(null)
-        }
-        return
-      }
-
-      if (e.key === 'ArrowRight' || (quickLookEntry && e.key === 'ArrowDown')) {
-        if (entries.length === 0) return
+      if (health || !entries.length || target?.closest('button, a, [role="button"]')) return
+      if (e.code === 'Space' && !e.repeat) {
         e.preventDefault()
-        stepEntry(1, Boolean(quickLookEntry))
-        return
-      }
-
-      if (e.key === 'ArrowLeft' || (quickLookEntry && e.key === 'ArrowUp')) {
-        if (entries.length === 0) return
+        openQuickLook(selectedEntry ?? entries[0])
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault()
-        stepEntry(-1, Boolean(quickLookEntry))
+        stepEntry(e.key === 'ArrowLeft' ? -1 : 1, false)
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [
-    activeNav.type,
-    entries,
-    quickLookEntry,
-    selectedEntry,
-    showCollectionModal,
-    showMirrorModal,
-    showMountModal,
-    stepEntry,
-  ])
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [shortcutsEnabled, health, entries, selectedEntry, openQuickLook, stepEntry])
 
   const handleOpenEntry = async (entry: EntryItem) => {
     try {
@@ -285,62 +296,77 @@ export default function App() {
     }
   }
 
+  const searching = Boolean(debouncedSearch.trim())
+  const busy = search.trim() !== debouncedSearch.trim() || loadingEntries
   const headerMeta = useMemo(() => {
-    if (activeNav.type === 'health') {
-      return { title: '无损体检中心', subtitle: '重复文件哈希查重 · 空间占用 · 受保护工程' }
-    }
-    if (activeNav.type === 'starred') {
-      return { title: '星标收藏', subtitle: `共 ${totalEntries} 项精选档案` }
-    }
-    if (activeNav.type === 'category') {
-      const style = CATEGORY_STYLE[activeNav.category] || CATEGORY_STYLE.other
-      return { title: style.label, subtitle: `虚拟分类 · 共 ${totalEntries} 项` }
-    }
+    if (activeNav.type === 'health') return { title: '无损体检', subtitle: '重复文件、空间占用和受保护工程' }
+
+    let title = '全部档案'
+    let context = ''
+    if (activeNav.type === 'starred') title = '星标收藏'
+    if (activeNav.type === 'category') title = (CATEGORY_STYLE[activeNav.category] || CATEGORY_STYLE.other).label
     if (activeNav.type === 'collection') {
       const col = overview?.collections.find((c) => c.id === activeNav.collectionId)
-      return {
-        title: col?.name || '智能合集',
-        subtitle: col?.description ? `${col.description} · ${totalEntries} 项` : `共 ${totalEntries} 项`,
-      }
+      title = col?.name || '智能合集'
+      context = col?.description || ''
     }
     if (activeNav.type === 'tag') {
       const tag = overview?.tags.find((t) => t.id === activeNav.tagId)
-      return { title: `# ${tag?.name || '标签'}`, subtitle: `多维标签视图 · 共 ${totalEntries} 项` }
+      title = '# ' + (tag?.name || '标签')
     }
     if (activeNav.type === 'mount') {
       const m = overview?.mounts.find((x) => x.id === activeNav.mountId)
-      return { title: m?.name || '挂载目录', subtitle: m?.path || '' }
+      title = m?.name || '挂载目录'
+      context = m?.path || ''
     }
-    const sizeStr = formatBytes(overview?.stats?.total_size ?? 0)
-    return {
-      title: '全部纳管档案',
-      subtitle: `${totalEntries} 项条目 · 总计 ${sizeStr}`,
-    }
-  }, [activeNav, overview, totalEntries])
+    if (activeNav.type === 'all' && overview) context = formatBytes(overview.stats.total_size)
+    const count = totalEntries.toLocaleString() + ' 项'
+    const subtitle = busy && !totalEntries ? '检索中…'
+      : listError && !totalEntries ? '无法加载'
+      : searching ? '找到 ' + count
+      : context ? count + ' · ' + context : count
+    return { title, subtitle }
+  }, [activeNav, overview, totalEntries, searching, busy, listError])
 
+  const addMount = () => {
+    setMobileNav(false)
+    setShowMountModal(true)
+  }
+  const scanning = isScanningAll || scanningMountId !== null
   const hasMounts = (overview?.mounts?.length ?? 0) > 0
+  const scanWarnings = overview?.mounts.flatMap((mount) => {
+    const watcherError = overview.watcher.errors?.[mount.id]
+    const reason = [mount.scan_error, watcherError].filter(Boolean).join('；')
+    return mount.enabled && reason ? [`${mount.name}：${reason}`] : []
+  }) ?? []
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      <Sidebar
-        overview={overview}
-        activeNav={activeNav}
-        onSelectNav={(nav) => {
-          setActiveNav(nav)
-          if (nav.type === 'health') setSelectedEntry(null)
-        }}
-        onOpenMountModal={() => {
-          setDefaultMountPath('')
-          setShowMountModal(true)
-        }}
-        onOpenCollectionModal={() => setShowCollectionModal(true)}
-        onScanMount={handleScanMount}
-        onDeleteMount={handleDeleteMount}
-        onDeleteCollection={handleDeleteCollection}
-        scanningMountId={scanningMountId}
-      />
+    <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      {sidebarOpen && (
+        <Sidebar
+          key={narrow ? 'mobile' : 'desktop'}
+          overview={overview}
+          activeNav={activeNav}
+          onDismiss={narrow ? () => setMobileNav(false) : undefined}
+          onSelectNav={(nav) => {
+            setMobileNav(false)
+            setActiveNav(nav)
+            if (nav.type === 'health') setSelectedEntry(null)
+          }}
+          onOpenMountModal={addMount}
+          onOpenCollectionModal={() => {
+            setMobileNav(false)
+            setShowCollectionModal(true)
+          }}
+          onScanMount={handleScanMount}
+          onDeleteMount={handleDeleteMount}
+          onDeleteCollection={handleDeleteCollection}
+          scanningMountId={scanningMountId}
+          isScanningAll={isScanningAll}
+        />
+      )}
 
-      <div className="flex-1 min-w-0 flex flex-col h-full">
+      <div className="flex h-full min-w-0 flex-1 flex-col">
         <TopBar
           title={headerMeta.title}
           subtitle={headerMeta.subtitle}
@@ -357,99 +383,86 @@ export default function App() {
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
           onScanAll={handleScanAll}
-          isScanningAll={isScanningAll}
-          onOpenMountModal={() => {
-            setDefaultMountPath('')
-            setShowMountModal(true)
-          }}
+          scanning={scanning}
+          onOpenMountModal={addMount}
           onOpenMirrorModal={() => setShowMirrorModal(true)}
-          showFileControls={activeNav.type !== 'health'}
+          health={health}
+          hasMounts={hasMounts}
+          narrow={narrow}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleNav}
+          shortcutsEnabled={shortcutsEnabled}
+          busy={busy}
         />
 
-        <div className="flex-1 min-h-0 flex overflow-hidden">
-          <main className="flex-1 overflow-y-auto px-6 py-5">
-            {activeNav.type === 'health' ? (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <main ref={listContainer} aria-label={headerMeta.title}
+            className="min-w-0 flex-1 overflow-y-auto overscroll-contain px-[var(--gutter)] py-[18px] max-sm:py-3">
+            {overviewError && (
+              <div role="alert" className="mb-4 break-all rounded-xl bg-[var(--crimson-soft)] p-3 text-[13px] text-[var(--crimson)]">
+                索引服务连接失败，当前数据可能过期：{overviewError}
+                <button onClick={fetchOverview} className="ml-3 underline cursor-pointer">重新连接</button>
+              </div>
+            )}
+            {scanWarnings.length > 0 && (
+              <div role="status" className="mb-4 rounded-xl border border-[var(--border-strong)] p-3 text-[13px] text-[var(--amber)] break-all">
+                <strong>部分目录同步异常，索引可能不完整。请检查目录后重新扫描。</strong>
+                {scanWarnings.map((warning, i) => <p key={i}>{warning}</p>)}
+              </div>
+            )}
+            {listError && !health && (
+              <div role="alert" className="mb-4 break-all text-[13px] text-[var(--crimson)]">
+                文件列表加载失败：{listError}
+                <button onClick={refresh} className="ml-3 underline cursor-pointer">重试</button>
+              </div>
+            )}
+            {!overview ? (
+              !overviewError && <Loading label="正在连接本地索引" />
+            ) : health ? (
               <HealthView
-                activities={overview?.activities || []}
-                onSelectEntry={(e) => setSelectedEntry(e)}
+                indexVersion={indexVersion}
+                activities={overview.activities}
+                onSelectEntry={setSelectedEntry}
                 onRevealEntry={handleRevealEntry}
               />
             ) : !hasMounts ? (
-              /* Educational & Safe Onboarding Empty State */
-              <div className="h-full flex items-center justify-center">
-                <div className="max-w-xl w-full p-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center space-y-5">
-                  <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
-                    <Layers className="w-7 h-7" />
-                  </div>
-                  <div className="space-y-2">
-                    <h2 className="font-display text-[24px] font-semibold text-[var(--ink-primary)]">
-                      欢迎来到 拾序 · Findex
-                    </h2>
-                    <p className="text-[13.5px] text-[var(--ink-secondary)] leading-relaxed">
-                      用零侵入的方式理顺本地文件夹：原文件留在原地纹丝不动，代码与剪辑工程自动折叠保护，
-                      用虚拟分类、多维标签与智能合集实现毫秒级查找。
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left pt-1">
-                    <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                      <ShieldCheck className="w-4 h-4 text-[var(--forest)] mb-1.5" />
-                      <div className="text-[12.5px] font-medium">零路径破坏</div>
-                      <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                        不移动、不改名，任何外部引用 100% 完好
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                      <Sparkles className="w-4 h-4 text-[var(--accent)] mb-1.5" />
-                      <div className="text-[12.5px] font-medium">工程自动折叠</div>
-                      <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                        识别代码仓与独立软件，整体收纳防刷屏
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                      <FolderPlus className="w-4 h-4 text-[var(--cobalt)] mb-1.5" />
-                      <div className="text-[12.5px] font-medium">无损镜像导出</div>
-                      <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                        一键生成快捷方式/硬链接分类目录
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
-                    <button
-                      onClick={() => {
-                        setDefaultMountPath('')
-                        setShowMountModal(true)
-                      }}
-                      className="h-10 px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13.5px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <FolderPlus className="w-4 h-4" />
-                      <span>挂载第一个本地目录</span>
+              <Welcome onMount={addMount} />
+            ) : busy && !entries.length ? (
+              <Loading label="正在检索档案" />
+            ) : listError && !entries.length ? null : !entries.length ? (
+              <div className="flex min-h-full flex-col items-center justify-center gap-2 py-8 text-center">
+                <div className="mb-2 text-[var(--accent)]">
+                  {searching ? <SearchX size={32} /> : activeNav.type === 'starred' ? <Star size={32} /> : <FolderOpen size={32} />}
+                </div>
+                <h2 role="status" className="text-[18px] font-semibold">
+                  {searching ? '没有找到匹配的档案' : activeNav.type === 'starred' ? '还没有星标收藏' : '这里暂时没有档案'}
+                </h2>
+                <p className="text-[13px] text-[var(--ink-secondary)]">
+                  {searching ? '试试更短的文件名、路径、标签或备注。'
+                    : activeNav.type === 'starred' ? '点亮文件旁的星标，就能在这里快速找到它。'
+                    : activeNav.type === 'all' || activeNav.type === 'mount'
+                      ? '确认文件夹中有可读取的文件，然后重新扫描。' : '没有符合当前条件的内容。'}
+                </p>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  {searching && <button className="shell-button primary" onClick={() => setSearch('')}>清空关键词</button>}
+                  {activeNav.type !== 'all' && (
+                    <button className="shell-button border border-[var(--border-strong)]" onClick={() => setActiveNav({ type: 'all' })}>
+                      {searching ? '在全部档案中搜索' : '查看全部档案'}
                     </button>
-                  </div>
-                </div>
-              </div>
-            ) : loadingEntries && entries.length === 0 ? (
-              <div className="py-20 text-center text-[13px] text-[var(--ink-muted)]">
-                正在检索索引档案...
-              </div>
-            ) : entries.length === 0 ? (
-              <div className="py-24 text-center space-y-2">
-                <div className="text-[15px] font-medium text-[var(--ink-secondary)]">
-                  当前筛选条件下暂无匹配条目
-                </div>
-                <div className="text-[12.5px] text-[var(--ink-muted)]">
-                  试试清空搜索关键词，或切换到「全部纳管档案」看看
+                  )}
+                  {!searching && (activeNav.type === 'all' || activeNav.type === 'mount') && (
+                    <button className="shell-button primary" disabled={scanning}
+                      onClick={() => activeNav.type === 'mount' ? handleScanMount(activeNav.mountId) : handleScanAll()}>
+                      {scanning ? '同步中…' : '重新扫描'}
+                    </button>
+                  )}
                 </div>
               </div>
             ) : viewMode === 'grid' ? (
               <FileGrid
                 entries={entries}
                 selectedId={selectedEntry?.id ?? null}
-                onSelect={(e) => {
-                  ;(document.activeElement as HTMLElement | null)?.blur?.()
-                  setSelectedEntry(e)
-                }}
+                onSelect={setSelectedEntry}
                 onQuickLook={openQuickLook}
                 onToggleStar={handleToggleStar}
                 onReveal={handleRevealEntry}
@@ -458,30 +471,37 @@ export default function App() {
               <FileList
                 entries={entries}
                 selectedId={selectedEntry?.id ?? null}
-                onSelect={(e) => {
-                  ;(document.activeElement as HTMLElement | null)?.blur?.()
-                  setSelectedEntry(e)
-                }}
+                onSelect={setSelectedEntry}
                 onQuickLook={openQuickLook}
                 onToggleStar={handleToggleStar}
                 onOpen={handleOpenEntry}
                 onReveal={handleRevealEntry}
               />
             )}
+            {!health && hasMounts && entries.length > 0 && totalEntries > entries.length && (
+              <div className="flex items-center justify-center gap-3 py-5 text-[13px] text-[var(--ink-secondary)]">
+                <span aria-live="polite">已显示 {entries.length} / {totalEntries} 项</span>
+                <button
+                  type="button"
+                  disabled={loadingEntries}
+                  onClick={loadMore}
+                  className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                >
+                  {loadingEntries ? '加载中...' : '加载更多'}
+                </button>
+              </div>
+            )}
           </main>
 
           {selectedEntry && (
             <DetailDrawer
+              key={selectedEntry.id}
+              covered={Boolean(quickLookEntry)}
               entry={selectedEntry}
               allTags={overview?.tags || []}
               onClose={() => setSelectedEntry(null)}
-              onEntryUpdated={(updated) => {
-                setSelectedEntry(updated)
-                if (quickLookEntry?.id === updated.id) setQuickLookEntry(updated)
-                setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)))
-                fetchOverview()
-              }}
-              onTagsChanged={fetchOverview}
+              onEntryUpdated={handleEntryUpdated}
+              onToggleStar={handleToggleStar}
               onOpen={handleOpenEntry}
               onReveal={handleRevealEntry}
               onQuickLook={openQuickLook}
@@ -489,6 +509,23 @@ export default function App() {
             />
           )}
         </div>
+        {!health && hasMounts && overview && (
+          <footer className="hidden h-10 shrink-0 items-center gap-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-[var(--gutter)] text-[12px] text-[var(--ink-muted)] sm:flex">
+            <span className="mr-auto min-w-0 truncate tabular-nums">
+              {selectedEntry ? '已选中 ' + selectedEntry.name + ' · ' + formatBytes(selectedEntry.size)
+                : activeNav.type === 'all' && !searching
+                  ? overview.stats.total_files.toLocaleString() + ' 个文件 · ' + overview.stats.total_projects.toLocaleString() + ' 个工程'
+                  : busy ? '加载中…' : '已显示 ' + entries.length.toLocaleString() + ' / ' + totalEntries.toLocaleString() + ' 项'}
+            </span>
+            {entries.length > 0 && (
+              <div className="flex shrink-0 items-center gap-4">
+                <span className="flex items-center gap-1.5"><kbd className="shell-key">← →</kbd> 移动</span>
+                <span className="flex items-center gap-1.5"><kbd className="shell-key">Enter</kbd> 详情</span>
+                <span className="flex items-center gap-1.5"><kbd className="shell-key">空格</kbd> 快览</span>
+              </div>
+            )}
+          </footer>
+        )}
       </div>
 
       {/* QuickLook (Space) Preview Modal */}
@@ -496,7 +533,7 @@ export default function App() {
         <QuickLookModal
           entry={quickLookEntry}
           index={Math.max(0, entries.findIndex((e) => e.id === quickLookEntry.id))}
-          total={entries.length}
+          total={health ? 1 : entries.length}
           onClose={() => setQuickLookEntry(null)}
           onPrev={() => stepEntry(-1, true)}
           onNext={() => stepEntry(1, true)}
@@ -509,11 +546,13 @@ export default function App() {
       {/* Modals */}
       {showMountModal && (
         <MountModal
-          defaultPath={defaultMountPath}
+          defaultPath=""
           onClose={() => setShowMountModal(false)}
-          onCreated={async () => {
-            notify('目录已挂载并完成首次零侵入扫描')
-            await refreshAll()
+          onCreated={async (scan) => {
+            notify(scan?.error || scan?.partial
+              ? `目录已挂载，首次扫描未完成：${scan.error || '请检查目录'}`
+              : scan ? '目录已挂载并完成首次扫描' : '目录已挂载，尚未扫描')
+            await fetchOverview()
           }}
         />
       )}
@@ -531,9 +570,11 @@ export default function App() {
       {showMirrorModal && (
         <MirrorModal
           activeNav={activeNav}
+          search={search}
+          scopeLabel={headerMeta.title}
           onClose={() => setShowMirrorModal(false)}
           onExported={() => {
-            notify('无损镜像目录导出成功')
+            notify('当前筛选已导出到镜像目录')
             fetchOverview()
           }}
         />
@@ -541,10 +582,56 @@ export default function App() {
 
       {/* Subtle Bottom Toast */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--ink-primary)] text-[var(--bg-surface)] text-[12.5px] font-medium shadow-lg animate-modal pointer-events-none">
+        <div role="status" className="fixed bottom-5 left-1/2 w-max max-w-[min(90vw,600px)] break-all -translate-x-1/2 z-[100] px-4 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--bg-surface)] text-[12.5px] font-medium shadow-lg animate-modal pointer-events-none">
           {toast}
         </div>
       )}
+    </div>
+  )
+}
+
+function Loading({ label }: { label: string }) {
+  return (
+    <div role="status" className="flex min-h-full items-center justify-center gap-2 py-8 text-[13px] text-[var(--ink-muted)]">
+      <LoaderCircle className="animate-spin text-[var(--accent)]" size={17} />
+      {label}…
+    </div>
+  )
+}
+
+function Welcome({ onMount }: { onMount: () => void }) {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center py-6 text-center">
+      <svg viewBox="0 0 210 146" width="196" aria-hidden="true" className="mb-4 max-h-[22vh]">
+        <ellipse cx="103" cy="133" rx="80" ry="5" fill="var(--accent-soft)" />
+        <path d="M32 60q0-8 8-8h41l10 10h72q8 0 8 8v48q0 8-9 8H42q-10 0-10-9Z" fill="#9b4527" />
+        <g transform="rotate(-14 70 73)">
+          <rect x="51" y="23" width="64" height="81" rx="6" fill="#f6dfc9" stroke="#cfac90" />
+          <rect x="60" y="33" width="46" height="34" rx="3" fill="#abc7c0" />
+          <circle cx="70" cy="42" r="4" fill="#fff6d9" />
+          <path d="m60 61 13-11 10 7 10-14 13 16v8H60Z" fill="#598477" />
+        </g>
+        <g transform="rotate(11 135 80)">
+          <rect x="97" y="23" width="61" height="78" rx="6" fill="#eadff3" stroke="#b9a4c6" />
+          <path d="M141 38v23l-8 2v-9l8-2M119 44l22-6v7l-22 6v17l-8 2v-9l8-2Z" fill="#876997" />
+        </g>
+        <g transform="rotate(-3 105 75)">
+          <rect x="76" y="35" width="61" height="74" rx="5" fill="#fffbef" stroke="#d4baa4" />
+          <path d="M86 47h22M86 55h40M86 62h32" stroke="#6988a4" strokeWidth="3.4" strokeLinecap="round" />
+        </g>
+        <path d="M32 77q-2-7 6-7h57l9 8h70q7 0 5 7l-10 39q-1 6-9 6H49q-8 0-9-8Z" fill="#c45b34" />
+        <path d="m94 98 12-6 12 6-12 6ZM94 104l12 6 12-6" fill="none" stroke="#ffeadb" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+      <h1 className="font-display text-[26px] font-semibold">从一个文件夹开始</h1>
+      <p className="mt-3 max-w-[340px] text-[14px] leading-6 text-[var(--ink-secondary)]">
+        拾序在本机建立索引，自动按文件类型归类。<br />搜索、标星，或按空格快速预览。
+      </p>
+      <button className="shell-button primary mt-6 h-10" onClick={onMount}>
+        <FolderPlus size={17} />选择文件夹
+      </button>
+      <p className="mt-4 flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
+        <ShieldCheck size={15} className="text-[var(--forest)]" />不会移动或重命名原文件
+      </p>
     </div>
   )
 }

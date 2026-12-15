@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
@@ -23,6 +22,7 @@ from .actions import (
 )
 from .config import BASE_DIR, CATEGORY_META, TEXT_PREVIEW_EXTS, THUMB_DIR
 from .db import Database
+from .local_access import LocalAccessMiddleware
 from .models import (
     ActionRequest,
     EntryTagsUpdate,
@@ -59,13 +59,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    app.add_middleware(LocalAccessMiddleware)
 
     app.state.db = db
     app.state.watcher = watcher
@@ -108,14 +102,18 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
                 fold_projects=body.fold_projects,
                 ignore_patterns=body.ignore_patterns,
             )
-        except Exception as exc:
-            raise HTTPException(status_code=409, detail=f"该目录可能已被挂载：{exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+        watcher.sync_mounts()
         scan_summary = None
         if scan_now:
-            scan_summary = scan_mount(db, mount["id"])
+            try:
+                scan_summary = scan_mount(db, mount["id"])
+            except OSError as exc:
+                # The mount was created successfully even if the volume went offline.
+                scan_summary = {"mount_id": mount["id"], "error": str(exc), "error_count": 1, "partial": True}
             mount = db.get_mount(mount["id"]) or mount
-        watcher.sync_mounts()
         return {"mount": mount, "scan": scan_summary}
 
     @app.patch("/api/mounts/{mount_id}")
@@ -124,6 +122,8 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         if not updated:
             raise HTTPException(status_code=404, detail="未找到对应挂载目录")
         watcher.sync_mounts()
+        if updated["enabled"] and ({"enabled", "fold_projects", "ignore_patterns"} & body.model_fields_set):
+            watcher.schedule_rescan(mount_id)
         return updated
 
     @app.delete("/api/mounts/{mount_id}")
@@ -140,8 +140,10 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             return scan_mount(db, mount_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except FileNotFoundError as exc:
+        except OSError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            watcher.sync_mounts()
 
     @app.post("/api/scan-all")
     def api_scan_all() -> dict[str, Any]:
@@ -211,6 +213,16 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             raise HTTPException(status_code=404, detail="条目不存在")
         return updated
 
+    # Originals are untrusted local documents. SVGs can remain image sources
+    # without becoming privileged app pages when opened directly.
+    isolated_document_headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": (
+            "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+            "base-uri 'none'; form-action 'none'"
+        ),
+    }
+
     @app.get("/api/entries/{entry_id}/thumbnail")
     def api_entry_thumbnail(entry_id: int) -> Response:
         try:
@@ -222,7 +234,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
 
         ext = entry["ext"].lower()
         if ext == ".svg":
-            return FileResponse(target, media_type="image/svg+xml")
+            return FileResponse(target, media_type="image/svg+xml", headers=isolated_document_headers)
 
         if entry["category"] != "image" or not target.is_file():
             raise HTTPException(status_code=400, detail="该条目不支持缩略图")
@@ -273,9 +285,15 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             return {"kind": "pdf", "url": f"/api/entries/{entry_id}/raw"}
         if ext in TEXT_PREVIEW_EXTS:
             try:
-                raw_bytes = target.read_bytes()[:64 * 1024]
-                text = raw_bytes.decode("utf-8", errors="replace")
-                truncated = target.stat().st_size > 64 * 1024
+                import codecs
+
+                limit = 64 * 1024
+                with target.open("rb") as stream:
+                    raw_bytes = stream.read(limit + 1)
+                truncated = len(raw_bytes) > limit
+                # Do not display a replacement character for a split UTF-8 character.
+                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                text = decoder.decode(raw_bytes[:limit], final=not truncated)
                 return {"kind": "text", "content": text, "truncated": truncated}
             except OSError as exc:
                 return {"kind": "none", "reason": str(exc)}
@@ -292,7 +310,15 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         if not target.is_file():
             raise HTTPException(status_code=400, detail="目标不是普通文件")
         media_type, _ = mimetypes.guess_type(str(target))
-        return FileResponse(target, media_type=media_type or "application/octet-stream")
+        media_type = media_type or "application/octet-stream"
+        if target.suffix.lower() in {".svg", ".svgz"} or media_type == "image/svg+xml":
+            return FileResponse(target, media_type=media_type, headers=isolated_document_headers)
+        if media_type == "application/pdf" or media_type.startswith(("image/", "audio/", "video/")):
+            return FileResponse(target, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
+        return FileResponse(
+            target, media_type=media_type, filename=target.name,
+            content_disposition_type="attachment", headers=isolated_document_headers,
+        )
 
     # ---------- Tags ----------
     @app.get("/api/tags")
@@ -346,8 +372,9 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
 
     # ---------- Health Checkup (Duplicates & Largest Files) ----------
     @app.get("/api/health-checkup")
-    def api_health_checkup() -> dict[str, Any]:
-        duplicates = resolve_exact_duplicates(db)
+    def api_health_checkup(full: bool = False) -> dict[str, Any]:
+        coverage: dict[str, Any] = {}
+        duplicates = resolve_exact_duplicates(db, full=full, coverage=coverage)
         total_wasted = sum(g["wasted_size"] for g in duplicates)
         largest_files = db.get_largest_entries(limit=20, include_projects=False)
         projects, project_total = db.query_entries(
@@ -355,6 +382,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         )
         return {
             "duplicate_groups": duplicates,
+            "duplicate_check": coverage,
             "duplicate_group_count": len(duplicates),
             "total_wasted_size": total_wasted,
             "largest_files": largest_files,
@@ -404,16 +432,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
     @app.post("/api/actions/export-mirror")
     def api_export_mirror(body: MirrorExportRequest) -> dict[str, Any]:
         try:
-            return export_mirror(
-                db,
-                target_dir=body.target_dir,
-                mode=body.mode,
-                group_by=body.group_by,
-                collection_id=body.collection_id,
-                category=body.category,
-                mount_id=body.mount_id,
-                clean_previous=body.clean_previous,
-            )
+            return export_mirror(db, **body.model_dump())
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
@@ -428,11 +447,10 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
 
         @app.get("/{full_path:path}")
         def serve_spa(full_path: str) -> Response:
-            if full_path.startswith("api/"):
+            # Only the mounted StaticFiles route serves assets. All other
+            # frontend routes share the same fixed SPA entry point.
+            if full_path.partition("/")[0] in {"api", "assets"}:
                 return JSONResponse(status_code=404, content={"detail": "Not found"})
-            candidate = dist_dir / full_path
-            if full_path and candidate.exists() and candidate.is_file():
-                return FileResponse(candidate)
             return FileResponse(dist_dir / "index.html")
 
     return app

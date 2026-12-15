@@ -4,11 +4,13 @@ import json
 import sqlite3
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from weakref import WeakValueDictionary
 
-from .config import DATA_DIR, DB_PATH, DEFAULT_SMART_COLLECTIONS
+from .config import DB_PATH, DEFAULT_SMART_COLLECTIONS
 
 
 SCHEMA_SQL = """
@@ -98,12 +100,24 @@ CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC
 """
 
 
+def _overlap(path: Path, existing: str) -> bool:
+    # Path comparison follows Windows drive/UNC and case-folding rules on Windows.
+    other = Path(existing).resolve()
+    return path.is_relative_to(other) or other.is_relative_to(path)
+
+
 class Database:
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or DB_PATH
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._scan_locks: WeakValueDictionary[int, threading.RLock] = WeakValueDictionary()
         self.init_db()
+
+    def scan_lock(self, mount_id: int) -> threading.RLock:
+        """Serialize watcher, HTTP and mount settings changes without locking other mounts."""
+        with self._lock:
+            return self._scan_locks.setdefault(mount_id, threading.RLock())
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -123,6 +137,24 @@ class Database:
     def init_db(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            # In-place, idempotent migration for existing v0.1 indexes.
+            conn.execute("BEGIN IMMEDIATE")
+            for table, changes in (
+                ("entries", {"missing_since": "REAL", "file_key": "TEXT NOT NULL DEFAULT ''"}),
+                ("mounts", {
+                    "last_scan_attempt_at": "REAL",
+                    "scan_error_count": "INTEGER NOT NULL DEFAULT 0",
+                    "scan_error": "TEXT NOT NULL DEFAULT ''",
+                }),
+            ):
+                columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+                for column, definition in changes.items():
+                    if column not in columns:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            conn.execute(
+                "CREATE VIEW IF NOT EXISTS active_entries AS "
+                "SELECT * FROM entries WHERE missing_since IS NULL"
+            )
             # Seed default smart collections if empty
             row = conn.execute("SELECT COUNT(*) AS cnt FROM smart_collections").fetchone()
             if row and row["cnt"] == 0:
@@ -187,6 +219,13 @@ class Database:
             d["ignore_patterns"] = json.loads(d["ignore_patterns"] or "[]")
             return d
 
+    def check_mount_overlap(self, mount_id: int, root: Path) -> None:
+        # Existing databases may already have overlapping mounts. Do not let either
+        # scan silently take ownership of entries belonging to the other.
+        for mount in self.list_mounts():
+            if mount["id"] != mount_id and _overlap(root, mount["path"]):
+                raise OSError(f"挂载目录与「{mount['name']}」重叠，请先处理重复挂载")
+
     def create_mount(
         self,
         path: str,
@@ -199,6 +238,10 @@ class Database:
         patterns_json = json.dumps(ignore_patterns or [], ensure_ascii=False)
         now = time.time()
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for existing in conn.execute("SELECT name, path FROM mounts"):
+                if _overlap(Path(norm_path), existing["path"]):
+                    raise ValueError(f"与已挂载的「{existing['name']}」相同或存在父子关系")
             cur = conn.execute(
                 """
                 INSERT INTO mounts (path, name, enabled, fold_projects, ignore_patterns, created_at)
@@ -225,7 +268,7 @@ class Database:
             return self.get_mount(mount_id)
         sets = ", ".join(f"{k} = ?" for k in allowed)
         values = list(allowed.values()) + [mount_id]
-        with self.connect() as conn:
+        with self.scan_lock(mount_id), self.connect() as conn:
             conn.execute(f"UPDATE mounts SET {sets} WHERE id = ?", values)
         return self.get_mount(mount_id)
 
@@ -233,44 +276,64 @@ class Database:
         mount = self.get_mount(mount_id)
         if not mount:
             return False
-        with self.connect() as conn:
+        with self.scan_lock(mount_id), self.connect() as conn:
             conn.execute("DELETE FROM mounts WHERE id = ?", (mount_id,))
         self.log_activity("mount_removed", f"移除挂载目录「{mount['name']}」", mount["path"])
         return True
 
-    def update_mount_stats(
-        self, mount_id: int, file_count: int, project_count: int, total_size: int
-    ) -> None:
+    def record_scan_failure(self, mount_id: int, message: str) -> None:
         with self.connect() as conn:
             conn.execute(
-                """
-                UPDATE mounts
-                SET last_scanned_at = ?, file_count = ?, project_count = ?, total_size = ?
-                WHERE id = ?
-                """,
-                (time.time(), file_count, project_count, total_size, mount_id),
+                "UPDATE mounts SET last_scan_attempt_at = ?, scan_error_count = 1, "
+                "scan_error = ? WHERE id = ?", (time.time(), message, mount_id),
             )
 
     # ---------- Entries ----------
     def upsert_entries_for_mount(
-        self, mount_id: int, records: list[dict[str, Any]]
+        self,
+        mount_id: int,
+        records: list[dict[str, Any]],
+        *,
+        error_count: int = 0,
+        error: str = "",
+        auto_tags: list[tuple[str, list[tuple[str, str]]]] | None = None,
     ) -> tuple[int, int]:
-        """Upsert scanned records for a mount and remove stale entries. Returns (upserted, removed)."""
+        """Commit visible rows, annotations and accurate active counts together."""
         now = time.time()
-        seen_paths: set[str] = set()
+        seen_paths = {rec["path"] for rec in records}
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = {
+                row["path"]: row for row in conn.execute(
+                    "SELECT id, path, file_key, quick_hash, missing_since FROM entries WHERE mount_id = ?",
+                    (mount_id,),
+                )
+            }
+            # Match only a unique just-disappeared single-link file to a brand
+            # new path in the same scan. Never infer identity from a hash alone.
+            old_keys = Counter(row["file_key"] for row in existing.values() if row["file_key"])
+            new_keys = Counter(r.get("file_key") for r in records if r.get("file_key"))
+            moved = {
+                row["file_key"]: row for path, row in existing.items()
+                if path not in seen_paths and row["missing_since"] is None
+                and old_keys[row["file_key"]] == new_keys[row["file_key"]] == 1
+            }
             for rec in records:
-                seen_paths.add(rec["path"])
-                conn.execute(
+                old = moved.get(rec.get("file_key"))
+                if old and rec["path"] not in existing and old["quick_hash"] == rec["quick_hash"]:
+                    conn.execute("UPDATE entries SET path = ? WHERE id = ?", (rec["path"], old["id"]))
+                    del existing[old["path"]]
+                cur = conn.execute(
                     """
                     INSERT INTO entries (
                         mount_id, path, rel_path, parent_dir, name, ext,
                         is_project, project_type, project_file_count,
-                        category, size, mtime, ctime, quick_hash, indexed_at
+                        category, size, mtime, ctime, quick_hash, indexed_at, file_key
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(path) DO UPDATE SET
-                        mount_id = excluded.mount_id,
+                        missing_since = NULL,
+                        file_key = excluded.file_key,
                         rel_path = excluded.rel_path,
                         parent_dir = excluded.parent_dir,
                         name = excluded.name,
@@ -282,17 +345,16 @@ class Database:
                         size = excluded.size,
                         mtime = excluded.mtime,
                         ctime = excluded.ctime,
-                        quick_hash = CASE
-                            WHEN entries.size != excluded.size OR entries.mtime != excluded.mtime
-                            THEN excluded.quick_hash
-                            ELSE COALESCE(NULLIF(entries.quick_hash, ''), excluded.quick_hash)
-                        END,
+                        quick_hash = excluded.quick_hash,
                         full_hash = CASE
                             WHEN entries.size != excluded.size OR entries.mtime != excluded.mtime
+                                OR entries.ctime != excluded.ctime OR entries.file_key != excluded.file_key
+                                OR entries.quick_hash != excluded.quick_hash OR entries.missing_since IS NOT NULL
                             THEN ''
                             ELSE entries.full_hash
                         END,
                         indexed_at = excluded.indexed_at
+                    WHERE entries.mount_id = excluded.mount_id
                     """,
                     (
                         mount_id,
@@ -310,20 +372,47 @@ class Database:
                         float(rec["ctime"]),
                         rec.get("quick_hash", ""),
                         now,
+                        rec.get("file_key", ""),
                     ),
                 )
+                if not cur.rowcount:
+                    raise OSError("条目已属于其他挂载目录，已取消本次索引更新")
 
-            existing_rows = conn.execute(
-                "SELECT id, path FROM entries WHERE mount_id = ?", (mount_id,)
-            ).fetchall()
-            stale_ids = [r["id"] for r in existing_rows if r["path"] not in seen_paths]
-            if stale_ids:
-                chunk_size = 500
-                for i in range(0, len(stale_ids), chunk_size):
-                    chunk = stale_ids[i : i + chunk_size]
-                    placeholders = ",".join("?" for _ in chunk)
-                    conn.execute(f"DELETE FROM entries WHERE id IN ({placeholders})", chunk)
-        return len(records), len(stale_ids)
+            hidden = 0
+            if not error_count:
+                stale = [
+                    (now, row["id"]) for path, row in existing.items()
+                    if path not in seen_paths and row["missing_since"] is None
+                ]
+                conn.executemany("UPDATE entries SET missing_since = ? WHERE id = ?", stale)
+                hidden = len(stale)
+                # Never expire user annotations; allow 30 days for unannotated
+                # missing paths to return. Removing a mount still clears its data.
+                conn.execute(
+                    """
+                    DELETE FROM entries
+                    WHERE mount_id = ? AND missing_since < ? AND starred = 0 AND note = ''
+                    AND NOT EXISTS (
+                        SELECT 1 FROM entry_tags WHERE entry_id = entries.id AND source = 'manual'
+                    )
+                    """, (mount_id, now - 30 * 86400),
+                )
+            if auto_tags:
+                self._apply_auto_tags(conn, mount_id, auto_tags)
+            conn.execute(
+                """
+                UPDATE mounts SET
+                    last_scan_attempt_at = ?, scan_error_count = ?, scan_error = ?,
+                    last_scanned_at = CASE WHEN ? = 0 THEN ? ELSE last_scanned_at END,
+                    (file_count, project_count, total_size) = (
+                        SELECT COUNT(*) - COALESCE(SUM(is_project), 0),
+                               COALESCE(SUM(is_project), 0), COALESCE(SUM(size), 0)
+                        FROM active_entries WHERE mount_id = ?
+                    )
+                WHERE id = ?
+                """, (now, error_count, error, error_count, now, mount_id, mount_id),
+            )
+        return len(records), hidden
 
     def _attach_tags(
         self, conn: sqlite3.Connection, entries: list[dict[str, Any]]
@@ -363,7 +452,7 @@ class Database:
             row = conn.execute(
                 """
                 SELECT e.*, m.name AS mount_name, m.path AS mount_path
-                FROM entries e
+                FROM active_entries e
                 JOIN mounts m ON m.id = e.mount_id
                 WHERE e.id = ?
                 """,
@@ -386,7 +475,7 @@ class Database:
             sets = ", ".join(f"{k} = ?" for k in fields)
             with self.connect() as conn:
                 conn.execute(
-                    f"UPDATE entries SET {sets} WHERE id = ?",
+                    f"UPDATE entries SET {sets} WHERE id = ? AND missing_since IS NULL",
                     list(fields.values()) + [entry_id],
                 )
         return self.get_entry(entry_id)
@@ -408,19 +497,29 @@ class Database:
         where: list[str] = ["m.enabled = 1"]
         params: list[Any] = []
 
+        def literal_pattern(value: str) -> str:
+            # Keep LIKE's ASCII case folding, but search user input literally.
+            return "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+
         if q.strip():
-            like = f"%{q.strip()}%"
+            term = q.strip()
+            like = literal_pattern(term)
+            path = term.replace("\\", "/")
+            # Relative paths are already slash-normalized. Also accept pasted
+            # absolute paths without matching the mount prefix for every word.
+            path_column = "REPLACE(e.path, char(92), '/')" if "/" in path else "e.rel_path"
             where.append(
-                """(
-                    e.name LIKE ? OR e.rel_path LIKE ? OR e.note LIKE ?
+                f"""(
+                    e.name LIKE ? ESCAPE '!' OR {path_column} LIKE ? ESCAPE '!'
+                    OR e.note LIKE ? ESCAPE '!'
                     OR EXISTS (
                         SELECT 1 FROM entry_tags et2
                         JOIN tags t2 ON t2.id = et2.tag_id
-                        WHERE et2.entry_id = e.id AND t2.name LIKE ?
+                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
                     )
                 )"""
             )
-            params.extend([like, like, like, like])
+            params.extend([like, literal_pattern(path), like, like])
 
         if category:
             where.append("e.category = ?")
@@ -458,13 +557,13 @@ class Database:
 
             name_contains = (rules.get("name_contains") or "").strip()
             if name_contains:
-                where.append("e.name LIKE ?")
-                params.append(f"%{name_contains}%")
+                where.append("e.name LIKE ? ESCAPE '!'")
+                params.append(literal_pattern(name_contains))
 
             path_contains = (rules.get("path_contains") or "").strip()
             if path_contains:
-                where.append("e.path LIKE ?")
-                params.append(f"%{path_contains}%")
+                where.append("REPLACE(e.path, char(92), '/') LIKE ? ESCAPE '!'")
+                params.append(literal_pattern(path_contains.replace("\\", "/")))
 
             if rules.get("min_size") is not None:
                 where.append("e.size >= ?")
@@ -511,7 +610,7 @@ class Database:
 
         with self.connect() as conn:
             total_row = conn.execute(
-                f"SELECT COUNT(*) AS cnt FROM entries e JOIN mounts m ON m.id = e.mount_id WHERE {where_sql}",
+                f"SELECT COUNT(*) AS cnt FROM active_entries e JOIN mounts m ON m.id = e.mount_id WHERE {where_sql}",
                 params,
             ).fetchone()
             total = int(total_row["cnt"]) if total_row else 0
@@ -519,7 +618,7 @@ class Database:
             rows = conn.execute(
                 f"""
                 SELECT e.*, m.name AS mount_name, m.path AS mount_path
-                FROM entries e
+                FROM active_entries e
                 JOIN mounts m ON m.id = e.mount_id
                 WHERE {where_sql}
                 ORDER BY {col} {direction}, e.id DESC
@@ -539,9 +638,10 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT t.*, COUNT(et.entry_id) AS count
+                SELECT t.*, COUNT(e.id) AS count
                 FROM tags t
                 LEFT JOIN entry_tags et ON et.tag_id = t.id
+                LEFT JOIN active_entries e ON e.id = et.entry_id
                 GROUP BY t.id
                 ORDER BY count DESC, t.name ASC
                 """
@@ -557,9 +657,10 @@ class Database:
             )
             row = conn.execute(
                 """
-                SELECT t.*, COUNT(et.entry_id) AS count
+                SELECT t.*, COUNT(e.id) AS count
                 FROM tags t
                 LEFT JOIN entry_tags et ON et.tag_id = t.id
+                LEFT JOIN active_entries e ON e.id = et.entry_id
                 WHERE t.name = ?
                 GROUP BY t.id
                 """,
@@ -574,6 +675,9 @@ class Database:
 
     def set_entry_tags(self, entry_id: int, tag_ids: list[int]) -> dict[str, Any] | None:
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM active_entries WHERE id = ?", (entry_id,)).fetchone():
+                return None
             conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", (entry_id,))
             for tid in dict.fromkeys(tag_ids):
                 conn.execute(
@@ -582,21 +686,25 @@ class Database:
                 )
         return self.get_entry(entry_id)
 
-    def ensure_auto_tags(self, entry_id: int, tag_specs: list[tuple[str, str]]) -> None:
-        if not tag_specs:
-            return
-        with self.connect() as conn:
-            for name, color in tag_specs:
-                conn.execute(
-                    "INSERT OR IGNORE INTO tags (name, color, created_at) VALUES (?, ?, ?)",
-                    (name, color, time.time()),
-                )
-                row = conn.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()
-                if row:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'auto')",
-                        (entry_id, row["id"]),
-                    )
+    @staticmethod
+    def _apply_auto_tags(
+        conn: sqlite3.Connection, mount_id: int, queue: list[tuple[str, list[tuple[str, str]]]]
+    ) -> None:
+        """One transaction for the scan, rather than reconnecting for each tagged file."""
+        now = time.time()
+        tags = {name: color for _, specs in queue for name, color in specs}
+        conn.executemany(
+            "INSERT OR IGNORE INTO tags (name, color, created_at) VALUES (?, ?, ?)",
+            ((name, color, now) for name, color in tags.items()),
+        )
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source)
+            SELECT e.id, t.id, 'auto' FROM active_entries e JOIN tags t ON t.name = ?
+            WHERE e.path = ? AND e.mount_id = ?
+            """,
+            ((name, path, mount_id) for path, specs in queue for name, _ in specs),
+        )
 
     # ---------- Smart Collections ----------
     def list_collections(self) -> list[dict[str, Any]]:
@@ -685,7 +793,7 @@ class Database:
                     SUM(CASE WHEN e.is_project = 0 THEN 1 ELSE 0 END) AS total_files,
                     COALESCE(SUM(e.size), 0) AS total_size,
                     SUM(CASE WHEN e.starred = 1 THEN 1 ELSE 0 END) AS starred_count
-                FROM entries e
+                FROM active_entries e
                 JOIN mounts m ON m.id = e.mount_id
                 WHERE m.enabled = 1
                 """
@@ -693,7 +801,7 @@ class Database:
             cat_rows = conn.execute(
                 """
                 SELECT e.category, COUNT(*) AS count, COALESCE(SUM(e.size), 0) AS size
-                FROM entries e
+                FROM active_entries e
                 JOIN mounts m ON m.id = e.mount_id
                 WHERE m.enabled = 1
                 GROUP BY e.category
@@ -709,46 +817,56 @@ class Database:
                 "categories": [dict(r) for r in cat_rows],
             }
 
-    def get_duplicate_candidates(self) -> list[list[dict[str, Any]]]:
-        """Return groups of non-project files sharing the same non-empty quick_hash and size > 0."""
+    def get_duplicate_candidates(self, *, limit: int = 100) -> list[list[dict[str, Any]]]:
+        """Group non-empty files by size and fingerprint; -1 requests all groups."""
         with self.connect() as conn:
-            hash_rows = conn.execute(
+            rows = conn.execute(
                 """
-                SELECT e.quick_hash
-                FROM entries e
+                WITH candidates AS (
+                    SELECT e.quick_hash, e.size
+                    FROM active_entries e JOIN mounts m ON m.id = e.mount_id
+                    WHERE m.enabled = 1 AND e.is_project = 0 AND e.size > 0 AND e.quick_hash != ''
+                    GROUP BY e.size, e.quick_hash
+                    HAVING COUNT(*) > 1
+                    ORDER BY e.size DESC, e.quick_hash
+                    LIMIT ?
+                )
+                SELECT e.*, m.name AS mount_name, m.path AS mount_path
+                FROM candidates c
+                JOIN active_entries e ON e.quick_hash = c.quick_hash AND e.size = c.size
                 JOIN mounts m ON m.id = e.mount_id
-                WHERE m.enabled = 1 AND e.is_project = 0 AND e.size > 0 AND e.quick_hash != ''
-                GROUP BY e.quick_hash
-                HAVING COUNT(*) > 1
-                ORDER BY MAX(e.size) DESC
-                LIMIT 100
-                """
+                WHERE m.enabled = 1 AND e.is_project = 0
+                ORDER BY e.size DESC, e.quick_hash, e.mtime, e.id
+                """,
+                (limit,),
             ).fetchall()
-            groups: list[list[dict[str, Any]]] = []
-            for hr in hash_rows:
-                rows = conn.execute(
-                    """
-                    SELECT e.*, m.name AS mount_name
-                    FROM entries e
-                    JOIN mounts m ON m.id = e.mount_id
-                    WHERE m.enabled = 1 AND e.is_project = 0 AND e.quick_hash = ?
-                    ORDER BY e.mtime ASC
-                    """,
-                    (hr["quick_hash"],),
-                ).fetchall()
-                groups.append([dict(r) for r in rows])
-            return groups
+            groups: dict[tuple[int, str], list[dict[str, Any]]] = {}
+            for start in range(0, len(rows), 500):
+                batch = [dict(row) for row in rows[start : start + 500]]
+                for item in self._attach_tags(conn, batch):
+                    groups.setdefault((item["size"], item["quick_hash"]), []).append(item)
+            return list(groups.values())
+
+    def count_unfingerprinted_files(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) FROM active_entries e JOIN mounts m ON m.id = e.mount_id
+                WHERE m.enabled = 1 AND e.is_project = 0 AND e.size > 0 AND e.quick_hash = ''
+                """
+            ).fetchone()
+            return int(row[0])
 
     def get_largest_entries(self, limit: int = 20, include_projects: bool = False) -> list[dict[str, Any]]:
         proj_filter = "" if include_projects else "AND e.is_project = 0"
         with self.connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT e.*, m.name AS mount_name
-                FROM entries e
+                SELECT e.*, m.name AS mount_name, m.path AS mount_path
+                FROM active_entries e
                 JOIN mounts m ON m.id = e.mount_id
                 WHERE m.enabled = 1 {proj_filter}
-                ORDER BY e.size DESC
+                ORDER BY e.size DESC, e.id DESC
                 LIMIT ?
                 """,
                 (limit,),

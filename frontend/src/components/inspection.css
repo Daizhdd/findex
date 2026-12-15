@@ -1,0 +1,147 @@
+/* Shared inspector surfaces. Keep the application theme and dialog top layer separate. */
+.fx-dialog {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: clamp(10px, 3vw, 42px);
+  background: transparent;
+  color: var(--ink-primary);
+  border: 0;
+  overflow: hidden;
+}
+.fx-dialog[open] { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+.fx-dialog::backdrop {
+  background: rgb(16 14 11 / 40%);
+  backdrop-filter: blur(4px);
+}
+.fx-panel, .fx-inspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.fx-panel {
+  width: 100%;
+  max-height: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  box-shadow: var(--shadow-modal);
+  outline: none;
+}
+.fx-look > .fx-panel { max-width: 1120px; height: min(88dvh, 980px); }
+.fx-picker > .fx-panel { max-width: 720px; height: 570px; }
+.fx-form > .fx-panel, .fx-mirror > .fx-panel { max-width: 544px; }
+.fx-inspector { flex: none; width: clamp(340px, 27vw, 394px); height: 100%; border-left: 1px solid var(--border-subtle); }
+.fx-detail[open] { justify-items: end; padding: 0; }
+.fx-detail > .fx-panel { max-width: 400px; height: 100%; border-radius: 0; border: none; }
+.fx-detail .fx-inspector { width: 100%; border: 0; }
+.fx-header, .fx-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+}
+.fx-header { border-bottom: 1px solid var(--border-subtle); }
+.fx-footer { border-top: 1px solid var(--border-subtle); padding-block: 11px; }
+.fx-header h2 { font-size: 16px; font-weight: 600; line-height: 1.45; letter-spacing: -.01em; }
+.fx-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.fx-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: var(--radius-control, 8px);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.fx-btn.flex-1 { flex: 1; min-width: 0; }
+.fx-btn.justify-start { justify-content: flex-start; }
+.fx-btn:disabled { opacity: .55; cursor: default; }
+.fx-btn:not(:disabled):hover { color: var(--ink-primary); background-color: var(--bg-hover); }
+.fx-icon { padding: 5px; }
+.fx-outline { background-color: var(--bg-elevated); border: 1px solid var(--border-subtle); }
+.fx-btn.fx-main { color: var(--on-accent, white); background: var(--accent); }
+.fx-btn.fx-main:not(:disabled):hover { color: var(--on-accent, white); background: var(--accent-hover); }
+.fx-btn[aria-pressed="true"] { background-color: var(--accent-soft); color: var(--accent); }
+.fx-btn.fx-star[aria-pressed="true"] { color: var(--amber); background: var(--amber-soft); }
+.fx-mirror .fx-scroll[role="status"]:focus { outline: none; }
+.fx-field {
+  min-width: 0;
+  padding: 8px 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control, 8px);
+  color: var(--ink-primary);
+  font-size: 13px;
+}
+:is(.fx-panel, .fx-inspector) :is(button,input,textarea,select,[tabindex="0"]):focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
+}
+.fx-sub { font-size: 12px; color: var(--ink-secondary); }
+.fx-error { padding: 10px 12px; font-size: 12px; color: var(--crimson); background: var(--crimson-soft); border-radius: 10px; }
+.fx-label { display: block; font-size: 13px; font-weight: 600; }
+.fx-options {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+.fx-options .fx-btn { min-height: 29px; padding-block: 4px; border-radius: 7px; }
+.fx-options .fx-btn[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 13%);
+}
+.fx-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.fx-location { font-family: 'Cascadia Mono','Consolas',ui-monospace,monospace; word-break: break-all; }
+.fx-look kbd { border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; font-size: 11px; }
+@media (max-width: 600px) {
+  .fx-look, .fx-picker { padding: 0; }
+  .fx-look > .fx-panel, .fx-picker > .fx-panel { height: 100%; border-radius: 0; border: none; }
+  .fx-header, .fx-toolbar, .fx-footer { padding: 10px 12px; gap: 6px; }
+  .fx-header h2 { font-size: 14px; }
+  .fx-look .fx-header .fx-btn { padding-inline: 6px; }
+}
+@media (max-height: 460px) {
+  .fx-dialog { padding-block: 0; }
+  .fx-header, .fx-footer, .fx-toolbar { padding-block: 5px; }
+  .fx-look > .fx-panel { height: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fx-panel { animation: fadeInScale .16s ease-out; }
+  .fx-detail > .fx-panel { animation: slideInRight .2s ease-out; }
+  .fx-btn { transition: background-color 120ms, color 120ms, box-shadow 120ms; }
+  .fx-btn:not(:disabled):active { transform: translateY(1px); }
+}

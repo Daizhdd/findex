@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -222,21 +226,8 @@ def list_quick_dirs() -> list[dict[str, str]]:
 def _sanitize_folder_name(name: str) -> str:
     invalid = '<>:"/\\|?*'
     out = "".join("_" if ch in invalid else ch for ch in name).strip().rstrip(".")
-    return out or "未分类"
-
-
-def _unique_dest_path(folder: Path, filename: str) -> Path:
-    candidate = folder / filename
-    if not candidate.exists():
-        return candidate
-    stem = candidate.stem
-    suffix = candidate.suffix
-    idx = 2
-    while True:
-        alt = folder / f"{stem} ({idx}){suffix}"
-        if not alt.exists():
-            return alt
-        idx += 1
+    out = out.rstrip(" .") or "未分类"
+    return "_" + out if sys.platform == "win32" and Path(out).is_reserved() else out
 
 
 def _create_windows_shortcuts(pairs: list[tuple[str, str]]) -> int:
@@ -249,9 +240,8 @@ def _create_windows_shortcuts(pairs: list[tuple[str, str]]) -> int:
         for src, dst in pairs:
             dst_p = Path(dst)
             dst_p.parent.mkdir(parents=True, exist_ok=True)
-            if not dst_p.exists():
-                os.symlink(src, dst_p)
-                created += 1
+            os.symlink(src, dst_p)
+            created += 1
         return created
 
     payload = [{"target": src, "shortcut": dst} for src, dst in pairs]
@@ -291,35 +281,218 @@ def _create_windows_shortcuts(pairs: list[tuple[str, str]]) -> int:
             pass
 
 
-def _clean_previous_mirror(target_root: Path) -> int:
-    manifest_path = target_root / MANIFEST_NAME
-    if not manifest_path.exists():
-        return 0
-    removed = 0
+MIRROR_LIMIT = 5000
+_MIRROR_LOCK = threading.Lock()
+
+
+def _check_output_dir(folder: Path) -> None:
+    """Reject links and junctions, including dangling ones, before touching children."""
+    if os.path.lexists(folder):
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f"镜像目录必须是普通文件夹，不能使用链接或联接点：{folder}")
+
+
+def _mirror_root(db: Database, target_dir: str) -> Path:
+    target = Path(target_dir.strip()).expanduser()
+    if not target.is_absolute() or target.parent == target:
+        raise ValueError("请指定独立镜像文件夹的绝对路径，不能使用根目录")
+    _check_output_dir(target)
+    root = target.resolve()
+    if root.parent == root:
+        raise ValueError("镜像输出目录不能是根目录")
+    for mount in db.list_mounts():
+        mounted = Path(mount["path"]).resolve()
+        if root.is_relative_to(mounted) or mounted.is_relative_to(root):
+            raise ValueError("镜像目录不能与挂载目录相同或互相包含，请另选独立文件夹")
+    return root
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _identity(path: Path) -> list[int]:
+    info = path.lstat()  # Never resolve the final link into the original.
+    return [info.st_dev, info.st_ino, info.st_mode]
+
+
+def _still_owned(path: Path, record: dict[str, Any]) -> bool:
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for rel in data.get("created_files", []):
-            p = (target_root / rel).resolve()
-            try:
-                p.relative_to(target_root.resolve())
-            except ValueError:
-                continue
-            if p.exists() and (p.is_file() or p.is_symlink()):
+        if _identity(path) != record["identity"]:
+            return False
+        if record["kind"] == "hardlink":
+            # Don't discard the user's last copy if the source was removed/replaced.
+            return path.lstat().st_nlink > 1 and path.samefile(record["source"])
+        if record["kind"] == "symlink":
+            return os.readlink(path) == record["source"]
+        return path.stat().st_size == record["size"] and _digest(path.read_bytes()) == record["sha256"]
+    except OSError:
+        return False
+
+
+def _previous_mirror(db: Database, root: Path) -> tuple[bytes | None, dict[str, Any], int]:
+    manifest = root / MANIFEST_NAME
+    if not os.path.lexists(manifest):
+        return None, {}, 0
+    # The target directory is user-editable. A path list by itself proves no ownership.
+    with db.connect() as conn:
+        table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mirror_manifests'").fetchone()
+        row = table and conn.execute(
+            "SELECT digest FROM mirror_manifests WHERE target=?", (os.path.normcase(root),)
+        ).fetchone()
+    invalid = "无法核实旧版或已被修改的镜像清单。已保留原目录，请改用新文件夹"
+    if not row or not stat.S_ISREG(manifest.lstat().st_mode) or manifest.is_symlink():
+        raise ValueError(invalid)
+    data = manifest.read_bytes()
+    if _digest(data) != row["digest"]:
+        raise ValueError(invalid)
+    owned = {}
+    preserved = 0
+    for rel, record in json.loads(data)["links"].items():
+        path = root / rel
+        _check_output_dir(path.parent)
+        if _still_owned(path, record):
+            owned[rel] = record
+        elif os.path.lexists(path):
+            preserved += 1
+    return data, owned, preserved
+
+
+def _new_name(folder: Path, name: str, reserved: set[Path], replaceable: set[Path]) -> Path:
+    candidate = folder / name
+    stem, suffix = candidate.stem, candidate.suffix
+    idx = 2
+    while candidate in reserved or (candidate not in replaceable and os.path.lexists(candidate)):
+        candidate = folder / f"{stem} ({idx}){suffix}"
+        idx += 1
+    reserved.add(candidate)  # Batch shortcuts do not exist on disk yet.
+    return candidate
+
+
+def _place_new(staged: Path, dest: Path) -> None:
+    """Install exclusively: neither an unexpected file nor a dangling link may be replaced."""
+    if os.name == "nt":
+        os.rename(staged, dest)  # Windows refuses to replace an existing name.
+    else:
+        os.link(staged, dest, follow_symlinks=False)
+
+
+def _publish_mirror(
+    db: Database,
+    root: Path,
+    plan: list[tuple[Path, Path, bool]],
+    mode: str,
+    group_by: str,
+    previous: bytes | None,
+    owned: dict[str, Any],
+    clean: bool,
+) -> int:
+    root.mkdir(parents=True, exist_ok=True)
+    _check_output_dir(root)
+    stage = Path(tempfile.mkdtemp(prefix=".findex-stage-", dir=root))
+    manifest = root / MANIFEST_NAME
+    staged: dict[Path, Path] = {}
+    backups: dict[Path, Path] = {}
+    published: dict[Path, list[int]] = {}
+    created_dirs: list[Path] = []
+    reserved = {manifest}
+    replaceable = {root / name for name in owned} if clean else set()
+    records = {} if clean else owned.copy()
+    pairs = []
+    hardlinks = 0
+    new_manifest = stage / MANIFEST_NAME
+    try:
+        # All expensive/fallible link creation finishes before moving anything old.
+        for idx, (source, folder, use_hardlink) in enumerate(plan):
+            item = stage / f"new-{idx}.lnk"
+            kind = "shortcut" if os.name == "nt" else "symlink"
+            if use_hardlink:
                 try:
-                    p.unlink()
-                    removed += 1
+                    os.link(source, item)
+                    kind = "hardlink"
+                    hardlinks += 1
                 except OSError:
-                    pass
-        # Clean empty subdirectories created inside mirror root
-        for sub in sorted(target_root.rglob("*"), reverse=True):
-            if sub.is_dir():
-                try:
-                    sub.rmdir()
-                except OSError:
-                    pass
+                    pass  # Cross-volume: put this item in the shortcut batch.
+            if kind != "hardlink":
+                pairs.append((str(source), str(item)))
+            name = source.name + (".lnk" if kind == "shortcut" else "")
+            dest = _new_name(folder, name, reserved, replaceable)
+            staged[dest] = item
+            records[str(dest.relative_to(root))] = {"kind": kind, "source": str(source)}
+
+        _create_windows_shortcuts(pairs)
+        for dest, item in staged.items():
+            record = records[str(dest.relative_to(root))]
+            record["identity"] = _identity(item)
+            if record["kind"] == "shortcut":
+                record.update(size=item.stat().st_size, sha256=_digest(item.read_bytes()))
+            if not _still_owned(item, record) or not Path(record["source"]).exists():
+                raise ValueError("原文件或临时链接已变化，请检查后重试")
+
+        data = json.dumps({
+            "version": 2, "mode": mode, "group_by": group_by,
+            "created_files": list(records), "links": records,
+        }, ensure_ascii=False, indent=2).encode("utf-8")
+        new_manifest.write_bytes(data)
+        staged[manifest] = new_manifest
+
+        for folder in {dest.parent for dest in staged}:
+            _check_output_dir(folder)
+            if not folder.exists():
+                folder.mkdir()
+                created_dirs.append(folder)
+
+        if previous is not None:
+            if manifest.is_symlink() or manifest.read_bytes() != previous:
+                raise ValueError("镜像清单已变化，请重新预览")
+            for dest in [*replaceable, manifest]:
+                _check_output_dir(dest.parent)
+                if dest != manifest and not _still_owned(dest, owned[str(dest.relative_to(root))]):
+                    raise ValueError("旧链接已变化，请重新预览")
+                backup = stage / f"old-{len(backups)}"
+                dest.rename(backup)
+                backups[dest] = backup
+
+        for dest, item in staged.items():
+            _check_output_dir(dest.parent)
+            identity = _identity(item)
+            _place_new(item, dest)
+            published[dest] = identity
+
+        with db.connect() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS mirror_manifests(target TEXT PRIMARY KEY, digest TEXT NOT NULL)")
+            conn.execute("INSERT OR REPLACE INTO mirror_manifests VALUES (?, ?)", (os.path.normcase(root), _digest(data)))
     except Exception:
-        pass
-    return removed
+        # If a concurrent writer prevents rollback, leave backups for recovery.
+        try:
+            for dest, identity in reversed(published.items()):
+                _check_output_dir(dest.parent)
+                if _identity(dest) == identity:
+                    dest.unlink()
+            for dest, backup in backups.items():
+                _check_output_dir(dest.parent)
+                _place_new(backup, dest)
+            for folder in created_dirs:
+                with suppress(OSError):
+                    folder.rmdir()
+        except Exception as exc:
+            raise RuntimeError(f"目录被其他程序修改，旧链接备份保留在：{stage}") from exc
+        else:
+            for backup in backups.values():
+                backup.unlink(missing_ok=True)
+        raise
+    else:
+        for backup in backups.values():
+            backup.unlink(missing_ok=True)
+    finally:
+        # Never walk or recursively clean user directories.
+        for item in [*staged.values(), new_manifest]:
+            with suppress(OSError):
+                item.unlink(missing_ok=True)
+        with suppress(OSError):
+            stage.rmdir()
+    return hardlinks
 
 
 def export_mirror(
@@ -331,97 +504,83 @@ def export_mirror(
     collection_id: int | None = None,
     category: str | None = None,
     mount_id: int | None = None,
+    q: str = "",
+    tag_id: int | None = None,
+    starred: bool | None = None,
     clean_previous: bool = True,
+    preview: bool = False,
+    preview_token: str | None = None,
 ) -> dict[str, Any]:
-    """Export a zero-intrusion virtual classification mirror directory."""
-    target_root = Path(target_dir).resolve()
-    # Guard against exporting directly into a mounted source root
-    for m in db.list_mounts():
-        if Path(m["path"]).resolve() == target_root:
-            raise ValueError("镜像输出目录不能与已挂载的源目录完全相同，请指定一个独立子目录或新目录")
+    """Plan against the same filters as /entries; only publish a complete batch."""
+    with _MIRROR_LOCK:
+        root = _mirror_root(db, target_dir)
+        if mode not in {"shortcut", "hardlink"} or group_by not in {"tag", "category", "flat"}:
+            raise ValueError("不支持的镜像模式或分组方式")
+        if category is not None and category not in CATEGORY_META:
+            raise ValueError("不支持的分类")
+        rules = None
+        if collection_id is not None:
+            col = db.get_collection(collection_id)
+            if not col:
+                raise ValueError("智能合集不存在")
+            rules = col["rules"]
+        entries, total = db.query_entries(
+            q=q, tag_id=tag_id, starred=starred, category=category, mount_id=mount_id,
+            rules=rules, limit=MIRROR_LIMIT, offset=0,
+        )
+        if total > MIRROR_LIMIT:
+            raise ValueError(f"当前匹配 {total} 项，每次最多导出 {MIRROR_LIMIT} 项。请缩小筛选范围后重试")
+        if total != len(entries):
+            raise ValueError("索引已变化，请重新预览")
+        previous, owned, preserved = _previous_mirror(db, root)
+        plan = []
+        skipped = 0
+        for entry in entries:
+            try:
+                src = Path(entry["path"]).resolve(strict=True)
+                mounted = Path(entry["mount_path"]).resolve(strict=True)
+                if not src.is_relative_to(mounted) or not (src.is_dir() if entry["is_project"] else src.is_file()):
+                    raise ValueError
+            except (OSError, RuntimeError, ValueError):
+                skipped += 1
+                continue
+            if group_by == "tag":
+                buckets = [t["name"] for t in entry["tags"]] or ["未打标"]
+            elif group_by == "category":
+                buckets = [CATEGORY_META[entry["category"]]["label"]]
+            else:
+                buckets = [""]
+            for bucket in buckets:
+                folder = root / _sanitize_folder_name(bucket) if bucket else root
+                _check_output_dir(folder)
+                plan.append((src, folder, mode == "hardlink" and not entry["is_project"]))
 
-    target_root.mkdir(parents=True, exist_ok=True)
-    cleaned = _clean_previous_mirror(target_root) if clean_previous else 0
-
-    rules = None
-    if collection_id is not None:
-        col = db.get_collection(collection_id)
-        if not col:
-            raise ValueError(f"Smart collection {collection_id} not found")
-        rules = col["rules"]
-
-    entries, _ = db.query_entries(
-        category=category,
-        mount_id=mount_id,
-        rules=rules,
-        limit=5000,
-        offset=0,
-    )
-
-    hardlinks_created = 0
-    shortcut_pairs: list[tuple[str, str]] = []
-    created_rel_paths: list[str] = []
-    skipped = 0
-
-    for entry in entries:
-        src = Path(entry["path"])
-        if not src.exists():
-            skipped += 1
-            continue
-
-        if group_by == "flat":
-            buckets = [""]
-        elif group_by == "tag":
-            tag_names = [t["name"] for t in entry.get("tags", [])]
-            buckets = tag_names if tag_names else ["未打标"]
-        else:
-            meta = CATEGORY_META.get(entry["category"], {"label": entry["category"]})
-            buckets = [meta["label"]]
-
-        for bucket in buckets:
-            dest_dir = target_root / _sanitize_folder_name(bucket) if bucket else target_root
-            dest_dir.mkdir(parents=True, exist_ok=True)
-
-            use_hardlink = mode == "hardlink" and not entry["is_project"] and src.is_file()
-            if use_hardlink:
-                dst = _unique_dest_path(dest_dir, entry["name"])
-                try:
-                    os.link(src, dst)
-                    hardlinks_created += 1
-                    created_rel_paths.append(str(dst.relative_to(target_root)))
-                    continue
-                except OSError:
-                    # Cross-drive or filesystem fallback to shortcut
-                    pass
-
-            sc_name = f"{entry['name']}.lnk" if sys.platform == "win32" else entry["name"]
-            dst_sc = _unique_dest_path(dest_dir, sc_name)
-            shortcut_pairs.append((str(src), str(dst_sc)))
-            created_rel_paths.append(str(dst_sc.relative_to(target_root)))
-
-    shortcuts_created = _create_windows_shortcuts(shortcut_pairs)
-
-    manifest = {
-        "mode": mode,
-        "group_by": group_by,
-        "created_files": created_rel_paths,
-    }
-    (target_root / MANIFEST_NAME).write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-
-    db.log_activity(
-        "mirror_exported",
-        f"导出无损镜像视图：{hardlinks_created} 硬链接 + {shortcuts_created} 快捷方式",
-        str(target_root),
-    )
-    return {
-        "target_dir": str(target_root),
-        "mode": mode,
-        "group_by": group_by,
-        "hardlinks_created": hardlinks_created,
-        "shortcuts_created": shortcuts_created,
-        "cleaned_previous": cleaned,
-        "skipped": skipped,
-        "total_exported": hardlinks_created + shortcuts_created,
-    }
+        if not plan:
+            raise ValueError(f"没有可导出的条目（匹配 {total} 项，跳过 {skipped} 项），未更改镜像")
+        if clean_previous and owned and skipped:
+            raise ValueError(f"有 {skipped} 项无法访问。为保留旧镜像，请重新扫描或取消清理旧链接")
+        token = _digest(json.dumps(
+            [root, mode, group_by, clean_previous, plan, total, owned, preserved, _digest(previous or b"")],
+            default=str, sort_keys=True,
+        ).encode())
+        result = {
+            "target_dir": str(root), "mode": mode, "group_by": group_by,
+            "matched": total, "skipped": skipped, "preserved": preserved,
+            "planned": len(plan), "to_clean": len(owned) if clean_previous else 0,
+            "preview": preview, "preview_token": token,
+            "hardlinks_created": 0, "shortcuts_created": 0, "cleaned_previous": 0, "total_exported": 0,
+        }
+        if preview:
+            return result
+        if preview_token is not None and token != preview_token:
+            raise ValueError("导出范围或旧镜像已变化，请重新预览")
+        hardlinks = _publish_mirror(db, root, plan, mode, group_by, previous, owned, clean_previous)
+        shortcuts = len(plan) - hardlinks
+        db.log_activity(
+            "mirror_exported",
+            f"导出镜像：{hardlinks} 硬链接 + {shortcuts} 快捷方式，跳过 {skipped} 项",
+            str(root),
+        )
+        result.update(hardlinks_created=hardlinks, shortcuts_created=shortcuts,
+                      cleaned_previous=result["to_clean"], total_exported=len(plan))
+        return result
