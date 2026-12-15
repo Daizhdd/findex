@@ -1,0 +1,56 @@
+name: Findex checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shell: powershell
+            python: '3.12'
+            interpreter: .venv/Scripts/python.exe
+          - os: ubuntu-latest
+            shell: pwsh
+            python: '3.11'
+            interpreter: .venv/bin/python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Exercise launcher (pip check, npm ci, npm run build)
+        shell: ${{ matrix.shell }}
+        run: |
+          ./start.ps1 -PrepareOnly
+          $stamp = 'backend/.venv/.findex-frontend'
+          $built = (Get-Item -Force -LiteralPath $stamp).LastWriteTimeUtc
+          ./start.ps1 -PrepareOnly
+          if ((Get-Item -Force -LiteralPath $stamp).LastWriteTimeUtc -ne $built) {
+            throw 'Unchanged inputs triggered a second build'
+          }
+      - name: Backend integration tests
+        shell: ${{ matrix.shell }}
+        working-directory: backend
+        env:
+          FINDEX_DATA_DIR: ${{ runner.temp }}/findex-test
+        run: ./${{ matrix.interpreter }} -m pytest -q

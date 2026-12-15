@@ -43,7 +43,7 @@
 | **代码 / 创作工程** | 容易把内部源码、贴图、DLL 拆散刷屏 | **自动识别并折叠为独立「受保护工程单元」** |
 | **多维分类能力** | 一个文件只能放进一个物理文件夹 | **支持同时挂多个标签 + 动态规则智能合集** |
 | **实时同步** | 移动后需手动重跑 | **内置 Watchdog 监听，本机增删改自动同步** |
-| **资源管理器浏览** | 强行改写原目录结构 | **可选一键导出无损快捷方式 / 硬链接镜像目录** |
+| **资源管理器浏览** | 强行改写原目录结构 | **可先预览再导出快捷方式 / 硬链接镜像目录** |
 
 ---
 
@@ -65,15 +65,15 @@
   </tr>
 </table>
 
-### 2. 空格键 QuickLook 大屏秒预览（支持 HTML 实时渲染）
-选中任意条目按下 **`Space`** 秒开大屏预览，使用 **`← / →`** 手不离键盘连续翻看图片、试听音频、播放视频、阅读 PDF 与代码文本；针对 `.html` / `.htm` 交互原型文件，支持 **「渲染效果 / 源码」** 一键切换。
+### 2. 空格键 QuickLook 大屏秒预览（支持 HTML 静态预览）
+选中任意条目按下 **`Space`** 秒开大屏预览，使用 **`← / →`** 手不离键盘连续翻看图片、试听音频、播放视频、阅读 PDF 与代码文本；HTML 文件默认显示源码，也可切换到隔离的静态预览（最多 64 KiB，不运行脚本，不加载外部资源）。
 
 <div align="center">
   <img src="./docs/screenshots/quicklook-preview.png" alt="空格键 QuickLook 实时预览" width="94%" />
 </div>
 
 ### 3. 无损体检中心（只读诊断 · 绝不擅自删除）
-基于「快速首尾块初筛 + 完整 SHA-256 校验」精准找出完全重复的冗余文件与大体积文件 Top 20，并集中展示受保护工程与 Watchdog 实时同步日志。点击「定位」直接在资源管理器高亮原文件，由你自主决定是否清理。
+使用首尾块初筛和完整 SHA-256 校验查重。默认优先核验体积最大的 100 组候选，可按需全量核验；未核实的文件不计入已确认重复项。体检同时展示大文件 Top 20 和受保护工程。点击「定位」直接在资源管理器高亮原文件，由你自主决定是否清理。
 
 <div align="center">
   <img src="./docs/screenshots/health-checkup.png" alt="无损档案体检中心" width="94%" />
@@ -81,7 +81,8 @@
 
 ### 4. 内置本机目录浏览器 & Windows 无损分类镜像
 - **内置目录选择器**：挂载目录无需手动复制路径，点「浏览文件夹」直接在界面里浏览盘符与子目录，并附带本机常用目录快捷入口与原生系统窗口备用入口。
-- **Windows 无损分类镜像**：想在系统资源管理器里也能按分类逛文件？一键在独立输出目录生成 **`.lnk` 快捷方式** 或 **同盘硬链接（Hardlink）** 分类视图，零额外空间占用、绝不改动原文件。
+- **Windows 无损分类镜像**：先预览当前筛选范围，再确认导出 **`.lnk` 快捷方式** 或 **同盘硬链接**。单次最多 5,000 项，超出需缩小范围。输出目录与挂载目录不能相同或互相包含。
+- **硬链接不是备份**：直接编辑硬链接会改动原文件。旧版镜像缺少本地回执或清单被修改时，请改用新的输出目录，不要手动覆盖清单。
 
 <table>
   <tr>
@@ -102,17 +103,17 @@
 
 ### 环境要求
 - **Python 3.11+**
-- **Node.js 20+**（首次构建前端控制台时需要）
+- **Node.js 20+**（首次构建和前端更新时需要）
 
 ### Windows 一键启动（推荐）
 
 ```powershell
 git clone https://github.com/Daizhdd/findex.git
 cd findex
-powershell -ExecutionPolicy Bypass -File .\start.ps1
+.\start.ps1
 ```
 
-脚本会自动创建 Python 虚拟环境、安装依赖、构建前端静态资源并启动本地服务。启动完成后打开浏览器访问：
+在允许执行脚本的 PowerShell 中以普通用户运行。首次需要联网安装依赖，之后按文件内容检查更新。可用 `.\start.ps1 -PrepareOnly` 只安装和构建。访问限制、同源 API 和重建方法见[本机启动说明](./docs/local-access.md)。启动后打开：
 
 👉 **http://127.0.0.1:8765**
 
@@ -125,11 +126,11 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate
 # macOS / Linux: source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8765
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8765 --no-proxy-headers
 
 # 2. 新开终端启动前端（端口 5173，自动代理 /api 到 8765）
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -199,7 +200,7 @@ findex/
 - [x] 零侵入 SQLite 索引 + Watchdog 实时后台同步
 - [x] 工程目录智能折叠保护（Git / Node / Python / Rust / Obsidian / 绿色软件）
 - [x] 虚拟自动分类 + 多维标签 + 自定义动态智能合集
-- [x] 空格键 QuickLook 大屏预览（含 HTML 实时渲染/源码切换）
+- [x] 空格键 QuickLook 大屏预览（含 HTML 静态预览/源码切换）
 - [x] 无损体检中心（SHA-256 查重 + 大文件排行）
 - [x] Windows 无损分类镜像导出（`.lnk` 快捷方式 / 硬链接）
 - [ ] 多选批量打标 / 批量收藏 / 批量镜像导出

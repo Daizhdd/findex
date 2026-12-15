@@ -64,22 +64,24 @@ Automatically recognizes `.git`, `package.json`, `pyproject.toml`, `Cargo.toml`,
   </tr>
 </table>
 
-### 2. Spacebar QuickLook Preview (with Live HTML Render Toggle)
-Press **`Space`** on any item to launch a full-size preview overlay and flip through images, audio, video, PDFs, code, or project trees using **`← / →`**. For `.html` / `.htm` files, toggle effortlessly between **Live Rendered View** and **Source Code**.
+### 2. Spacebar QuickLook Preview (with Static HTML Preview)
+Press **`Space`** on any item to launch a full-size preview overlay and flip through images, audio, video, PDFs, code, or project trees using **`← / →`**. HTML opens as source code. The optional isolated static view displays up to 64 KiB without scripts or external resources.
 
 <div align="center">
   <img src="./docs/screenshots/quicklook-preview.png" alt="Spacebar QuickLook Preview" width="94%" />
 </div>
 
 ### 3. Read-Only Health Checkup Center
-Uses fast head/tail block fingerprinting followed by exact **SHA-256** verification to surface true duplicate files and Top 20 largest files—strictly read-only, never deleting anything without your action.
+Head/tail fingerprinting narrows duplicate candidates before full **SHA-256** verification. The initial pass checks up to 100 groups, largest first; choose a full check to verify the rest. Unverified files are not counted as confirmed duplicates.
 
 <div align="center">
   <img src="./docs/screenshots/health-checkup.png" alt="Read-Only Health Checkup Center" width="94%" />
 </div>
 
 ### 4. In-App Local Folder Browser & Lossless Mirror Export
-Browse drives and subdirectories right inside the UI when mounting folders, and optionally export any virtual category or Smart Collection into a standalone Windows mirror directory powered by `.lnk` shortcuts or same-drive hardlinks.
+Preview the current selection before exporting Windows shortcuts or same-drive hardlinks. The target cannot overlap a mounted directory. Narrow the filters if more than 5,000 items match. Use a new output folder if a previous mirror lacks a local record or its manifest changed.
+
+**Hardlinks are not backups.** Editing a hardlink changes the original file.
 
 <table>
   <tr>
@@ -107,10 +109,12 @@ Browse drives and subdirectories right inside the UI when mounting folders, and 
 ```powershell
 git clone https://github.com/Daizhdd/findex.git
 cd findex
-powershell -ExecutionPolicy Bypass -File .\start.ps1
+.\start.ps1
 ```
 
-Open **http://127.0.0.1:8765** in your browser once the server starts.
+Use a non-admin PowerShell session that permits local scripts. First launch downloads dependencies. Later runs compare inputs and build outputs. Use `.\start.ps1 -PrepareOnly` to build without serving, or `-Rebuild` to refresh dependencies and rebuild.
+
+Open **http://127.0.0.1:8765**. Keep the server on loopback. Use the Vite proxy during development: browser API calls must be same-origin. CLI writes require a matching `Origin: http://127.0.0.1:8765` header. This protects against other web pages, not local programs.
 
 ### Development Mode
 
@@ -121,11 +125,11 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate
 # macOS / Linux: source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8765
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8765 --no-proxy-headers
 
 # Frontend (port 5173, proxies /api to 8765)
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 

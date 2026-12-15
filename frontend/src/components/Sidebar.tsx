@@ -1,18 +1,10 @@
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity,
-  FolderPlus,
-  HardDrive,
-  Layers,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  Star,
-  Tag,
-  Trash2,
+  Activity, ChevronDown, Ellipsis, Folder, FolderPlus, Folders, Library,
+  Plus, RefreshCw, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData } from '../types'
-import { CATEGORY_STYLE, formatBytes } from '../utils'
+import { CATEGORY_STYLE, formatBytes, formatRelativeTime } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
 
 interface SidebarProps {
@@ -25,321 +17,248 @@ interface SidebarProps {
   onDeleteMount: (mountId: number, name: string) => void
   onDeleteCollection: (collectionId: number, name: string) => void
   scanningMountId: number | null
+  isScanningAll: boolean
+  onDismiss?: () => void
 }
 
-const ORDERED_CATEGORIES = [
-  'project',
-  'image',
-  'document',
-  'design',
-  'code',
-  'video',
-  'audio',
-  'archive',
-  'installer',
-  'other',
-]
+function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(true)
+  const id = useId()
+  return (
+    <section>
+      <div className="flex items-center pr-0.5 text-[var(--ink-muted)]">
+        <button
+          className="flex h-8 max-[900px]:h-10 flex-1 items-center gap-1.5 pl-2.5 rounded-lg text-[11.5px] font-semibold tracking-wide hover:text-[var(--ink-primary)]"
+          aria-controls={id}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {title}
+          <ChevronDown size={13} className={open ? '' : '-rotate-90'} />
+        </button>
+        {action}
+      </div>
+      <div id={id} hidden={!open} className="space-y-0.5">{children}</div>
+    </section>
+  )
+}
+
+function sameNav(a: NavSection, b: NavSection) {
+  if (a.type !== b.type) return false
+  switch (a.type) {
+    case 'category': return b.type === 'category' && a.category === b.category
+    case 'collection': return b.type === 'collection' && a.collectionId === b.collectionId
+    case 'mount': return b.type === 'mount' && a.mountId === b.mountId
+    case 'tag': return b.type === 'tag' && a.tagId === b.tagId
+    default: return true
+  }
+}
 
 export function Sidebar({
-  overview,
-  activeNav,
-  onSelectNav,
-  onOpenMountModal,
-  onOpenCollectionModal,
-  onScanMount,
-  onDeleteMount,
-  onDeleteCollection,
-  scanningMountId,
+  overview, activeNav, onSelectNav, onOpenMountModal, onOpenCollectionModal,
+  onScanMount, onDeleteMount, onDeleteCollection, scanningMountId, isScanningAll, onDismiss,
 }: SidebarProps) {
-  const stats = overview?.stats
-  const catMap = new Map((stats?.categories || []).map((c) => [c.category, c]))
-  const watcher = overview?.watcher
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [actionFor, setActionFor] = useState<string | null>(null)
+  const { stats, watcher, mounts = [], collections = [], tags = [] } = overview ?? {}
+  const categories = new Map(stats?.categories.map((c) => [c.category, c]))
+  const visibleCategories = Object.keys(CATEGORY_STYLE).filter(
+    (category) => categories.get(category)?.count || sameNav(activeNav, { type: 'category', category }),
+  )
+  const scanning = scanningMountId !== null || isScanningAll
+  const warnings = mounts.some((m) => m.enabled && (m.scan_error || watcher?.errors?.[m.id]))
 
-  const itemClass = (isActive: boolean) =>
-    `group w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
-      isActive
-        ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium'
-        : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]'
-    }`
+  // Only the narrow layout mounts a native modal. Tab, Escape, and return focus
+  // then follow the platform, including on rotation or switching to desktop.
+  useLayoutEffect(() => {
+    const el = dialog.current
+    el?.showModal()
+    return () => el?.close()
+  }, [])
 
-  return (
-    <aside className="w-[258px] shrink-0 h-full flex flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none">
-      {/* Brand Header */}
-      <div className="px-4 pt-4 pb-3 border-b border-[var(--border-subtle)]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center shadow-sm">
-              <Layers className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-baseline gap-1.5">
-                <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--ink-primary)]">
-                  拾序
-                </span>
-                <span className="text-[11px] uppercase tracking-widest text-[var(--ink-muted)] font-medium">
-                  Findex
-                </span>
-              </div>
-              <div className="text-[11px] text-[var(--ink-muted)] flex items-center gap-1.5 mt-0.5">
-                <span
-                  className={`inline-block w-1.5 h-1.5 rounded-full ${
-                    watcher?.running ? 'bg-[var(--forest)]' : 'bg-[var(--ink-muted)]'
-                  }`}
-                />
-                <span>
-                  {watcher?.running
-                    ? `零侵入监听中 · ${watcher.watched_mounts} 目录`
-                    : '零侵入只读索引'}
-                </span>
-              </div>
-            </div>
-          </div>
+  function row(nav: NavSection, name: string, icon: ReactNode, count?: number, title?: string, detail?: string) {
+    return (
+      <button
+        className="nav-row"
+        aria-current={sameNav(nav, activeNav) ? 'page' : undefined}
+        title={title ?? name}
+        onClick={() => {
+          setActionFor(null)
+          onSelectNav(nav)
+        }}
+      >
+        <span className="shrink-0">{icon}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{name}</span>
+          {detail && <span className="block truncate text-[11px] font-normal">{detail}</span>}
+        </span>
+        {count !== undefined && (
+          <span className="text-[11.5px] font-normal tabular-nums">{count.toLocaleString()}</span>
+        )}
+      </button>
+    )
+  }
+
+  function actions(id: string, name: string, trigger: ReactNode, content: ReactNode) {
+    const expanded = actionFor === id
+    const label = '管理' + name
+    return (
+      <div key={id}>
+        <div className="flex items-center gap-0.5">
+          {trigger}
+          <button
+            className="shell-icon size-7 text-[var(--ink-muted)] aria-expanded:bg-[var(--bg-hover)]"
+            title={label}
+            aria-label={label}
+            aria-expanded={expanded}
+            onClick={() => setActionFor(expanded ? null : id)}
+          >
+            <Ellipsis size={16} />
+          </button>
         </div>
+        {expanded && (
+          <div className="mt-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+            {content}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const panel = (
+    <aside id="sidebar" className="nav-panel flex h-full flex-col select-none border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
+      <div className="flex h-[66px] shrink-0 items-center gap-2.5 px-5">
+        <svg width="33" height="33" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#b74b28" />
+          <path d="m8 22 10 5 10-5M8 17.5l10 5 10-5" stroke="#ffeade" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M7.7 13 18 7.6 28.3 13 18 18.3Z" fill="#fff8ec" />
+        </svg>
+        <span className="font-display text-[21px] font-semibold">拾序</span>
+        <span className="mt-1 text-[11px] font-semibold tracking-[.14em] text-[var(--ink-muted)]">FINDEX</span>
+        {onDismiss && (
+          <button className="shell-icon ml-auto" aria-label="关闭侧边栏" onClick={onDismiss}>
+            <X size={18} />
+          </button>
+        )}
       </div>
 
-      {/* Scrollable Navigation */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
-        {/* Core Views */}
+      <nav aria-label="档案导航" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3 pt-1 pb-6">
         <div className="space-y-0.5">
-          <button
-            onClick={() => onSelectNav({ type: 'all' })}
-            className={itemClass(activeNav.type === 'all')}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <HardDrive className="w-4 h-4 shrink-0" />
-              <span className="truncate">全部纳管档案</span>
-            </span>
-            <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">
-              {stats?.total_entries ?? 0}
-            </span>
-          </button>
-
-          <button
-            onClick={() => onSelectNav({ type: 'starred' })}
-            className={itemClass(activeNav.type === 'starred')}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Star className="w-4 h-4 shrink-0" />
-              <span className="truncate">星标收藏</span>
-            </span>
-            <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">
-              {stats?.starred_count ?? 0}
-            </span>
-          </button>
-
-          <button
-            onClick={() => onSelectNav({ type: 'health' })}
-            className={itemClass(activeNav.type === 'health')}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Activity className="w-4 h-4 shrink-0" />
-              <span className="truncate">无损体检中心</span>
-            </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--forest-soft)] text-[var(--forest)] font-medium">
-              安全
-            </span>
-          </button>
+          {row({ type: 'all' }, '全部档案', <Library size={17} />, stats?.total_entries)}
+          {row({ type: 'starred' }, '星标收藏', <Star size={17} />, stats?.starred_count)}
+          {row({ type: 'health' }, '无损体检', <Activity size={17} />)}
         </div>
 
-        {/* Auto Categories */}
-        <div>
-          <div className="px-2.5 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
-              虚拟自动分类
-            </span>
-          </div>
-          <div className="space-y-0.5">
-            {ORDERED_CATEGORIES.map((cat) => {
-              const stat = catMap.get(cat)
-              const count = stat?.count ?? 0
-              if (count === 0 && (stats?.total_entries ?? 0) > 0 && cat === 'other') return null
-              const style = CATEGORY_STYLE[cat] || CATEGORY_STYLE.other
-              const isActive = activeNav.type === 'category' && activeNav.category === cat
-              return (
-                <button
-                  key={cat}
-                  onClick={() => onSelectNav({ type: 'category', category: cat })}
-                  className={itemClass(isActive)}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <span style={{ color: isActive ? 'var(--accent)' : style.colorVar }}>
-                      <CategoryIcon category={cat} className="w-4 h-4 shrink-0" />
-                    </span>
-                    <span className="truncate">{style.label}</span>
-                  </span>
-                  <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">
-                    {count}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Smart Collections */}
-        <div>
-          <div className="px-2.5 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
-              智能合集
-            </span>
-            <button
-              onClick={onOpenCollectionModal}
-              title="新建智能合集"
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
+        <Group title="挂载目录" action={
+          <button className="shell-icon size-7" title="挂载新目录" aria-label="挂载新目录" onClick={onOpenMountModal}>
+            <FolderPlus size={16} />
+          </button>
+        }>
+          {overview && !mounts.length && (
+            <button className="nav-row text-[var(--ink-muted)]" onClick={onOpenMountModal}>
+              <Plus size={16} />添加文件夹
             </button>
-          </div>
-          <div className="space-y-0.5">
-            {(overview?.collections || []).map((col) => {
-              const isActive =
-                activeNav.type === 'collection' && activeNav.collectionId === col.id
+          )}
+          {mounts.map((m) => {
+            const syncing = scanningMountId === m.id || (m.enabled && isScanningAll)
+            const issue = m.scan_error || watcher?.errors?.[m.id]
+            return actions('m' + m.id, m.name,
+              row({ type: 'mount', mountId: m.id }, m.name,
+                syncing ? <RefreshCw size={16} className="animate-spin" />
+                  : <Folder size={17} className={issue ? 'text-[var(--amber)]' : ''} />,
+                undefined, m.path, !m.enabled ? '已停用' : syncing ? '同步中…' : issue ? '同步未完成' : undefined),
+              <>
+                <div className="space-y-1 px-2 py-1.5 text-[11px] text-[var(--ink-muted)]">
+                  <p className="break-all select-text">{m.path}</p>
+                  <p>{m.file_count} 个文件 · {m.project_count} 个工程 · {formatBytes(m.total_size)}</p>
+                  <p>{m.last_scanned_at ? formatRelativeTime(m.last_scanned_at) + '同步' : '尚未完成首次同步'}</p>
+                </div>
+                <button className="nav-row" onClick={() => onScanMount(m.id)} disabled={scanning || !m.enabled}>
+                  <RefreshCw size={14} />重新扫描
+                </button>
+                <button className="nav-row text-[var(--crimson)]" disabled={scanning}
+                  onClick={() => onDeleteMount(m.id, m.name)}>
+                  <Trash2 size={14} />移除挂载
+                </button>
+              </>,
+            )
+          })}
+        </Group>
+
+        {visibleCategories.length > 0 && (
+          <Group title="文件分类">
+            {visibleCategories.map((category) => {
+              const style = CATEGORY_STYLE[category]
               return (
-                <div key={col.id} className="relative group/col flex items-center">
-                  <button
-                    onClick={() => onSelectNav({ type: 'collection', collectionId: col.id })}
-                    className={itemClass(isActive)}
-                    title={col.description || col.name}
-                  >
-                    <span className="flex items-center gap-2.5 truncate">
-                      <Sparkles className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <span className="truncate">{col.name}</span>
-                    </span>
-                    <span className="font-mono-num text-[11px] text-[var(--ink-muted)] group-hover/col:opacity-0 transition-opacity">
-                      {col.count}
-                    </span>
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onDeleteCollection(col.id, col.name)
-                    }}
-                    title="删除合集"
-                    className="absolute right-2 opacity-0 group-hover/col:opacity-100 p-1 rounded hover:bg-[var(--crimson-soft)] text-[var(--ink-muted)] hover:text-[var(--crimson)] transition-all cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+                <div key={category}>
+                  {row({ type: 'category', category }, style.label,
+                    <span style={{ color: style.colorVar }}><CategoryIcon category={category} /></span>,
+                    categories.get(category)?.count ?? 0)}
                 </div>
               )
             })}
-          </div>
-        </div>
-
-        {/* Tags */}
-        {(overview?.tags?.length ?? 0) > 0 && (
-          <div>
-            <div className="px-2.5 mb-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
-                多维标签
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5 px-2">
-              {(overview?.tags || []).map((tag) => {
-                const isActive = activeNav.type === 'tag' && activeNav.tagId === tag.id
-                return (
-                  <button
-                    key={tag.id}
-                    onClick={() => onSelectNav({ type: 'tag', tagId: tag.id })}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] border transition-colors cursor-pointer ${
-                      isActive
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
-                    }`}
-                  >
-                    <Tag className="w-2.5 h-2.5" style={{ color: tag.color }} />
-                    <span>{tag.name}</span>
-                    <span className="font-mono-num text-[10px] opacity-65">{tag.count ?? 0}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
+          </Group>
         )}
 
-        {/* Mounted Directories */}
-        <div>
-          <div className="px-2.5 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
-              已挂载目录
-            </span>
-            <button
-              onClick={onOpenMountModal}
-              title="挂载新目录"
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
+        <Group title="智能合集" action={
+          <button className="shell-icon size-7" title="新建智能合集" aria-label="新建智能合集" onClick={onOpenCollectionModal}>
+            <Plus size={16} />
+          </button>
+        }>
+          {collections.map((col) => actions('c' + col.id, col.name,
+            row({ type: 'collection', collectionId: col.id }, col.name,
+              <Folders size={16} />, col.count, col.description || col.name),
+            <button className="nav-row text-[var(--crimson)]" onClick={() => onDeleteCollection(col.id, col.name)}>
+              <Trash2 size={14} />删除合集
+            </button>,
+          ))}
+          {overview && !collections.length && (
+            <button className="nav-row text-[var(--ink-muted)]" onClick={onOpenCollectionModal}>
+              <Plus size={16} />按条件创建
             </button>
-          </div>
-          <div className="space-y-1">
-            {(overview?.mounts || []).length === 0 ? (
-              <button
-                onClick={onOpenMountModal}
-                className="w-full px-2.5 py-2 rounded-lg border border-dashed border-[var(--border-strong)] text-[12px] text-[var(--ink-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors text-left cursor-pointer"
-              >
-                + 挂载第一个本地目录
-              </button>
-            ) : (
-              (overview?.mounts || []).map((m) => {
-                const isActive = activeNav.type === 'mount' && activeNav.mountId === m.id
-                const isScanning = scanningMountId === m.id
-                return (
-                  <div
-                    key={m.id}
-                    className={`group/m rounded-lg transition-colors ${
-                      isActive ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between px-2.5 py-1.5 gap-1">
-                      <button
-                        onClick={() => onSelectNav({ type: 'mount', mountId: m.id })}
-                        className="flex-1 min-w-0 text-left cursor-pointer"
-                        title={m.path}
-                      >
-                        <div
-                          className={`text-[12.5px] truncate ${
-                            isActive
-                              ? 'text-[var(--accent)] font-medium'
-                              : 'text-[var(--ink-primary)]'
-                          }`}
-                        >
-                          {m.name}
-                        </div>
-                        <div className="text-[10.5px] text-[var(--ink-muted)] font-mono-num truncate">
-                          {m.file_count} 文件 · {m.project_count} 工程 · {formatBytes(m.total_size)}
-                        </div>
-                      </button>
-                      <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover/m:opacity-100 transition-opacity">
-                        <button
-                          onClick={() => onScanMount(m.id)}
-                          title="重新只读扫描"
-                          className="p-1 rounded hover:bg-[var(--bg-surface)] text-[var(--ink-secondary)] cursor-pointer"
-                        >
-                          <RefreshCw
-                            className={`w-3 h-3 ${isScanning ? 'animate-spin text-[var(--accent)]' : ''}`}
-                          />
-                        </button>
-                        <button
-                          onClick={() => onDeleteMount(m.id, m.name)}
-                          title="移除挂载（不删原文件）"
-                          className="p-1 rounded hover:bg-[var(--crimson-soft)] text-[var(--ink-muted)] hover:text-[var(--crimson)] cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </div>
-        </div>
-      </div>
+          )}
+        </Group>
 
-      {/* Zero-Intrusion Guarantee Footer */}
-      <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[11px] text-[var(--ink-muted)] flex items-center gap-2">
-        <ShieldCheck className="w-3.5 h-3.5 text-[var(--forest)] shrink-0" />
-        <span className="truncate">原文件零移动 · 引用零破坏</span>
+        {tags.length > 0 && (
+          <Group title="标签">
+            <div className="flex flex-wrap gap-1.5 px-2 pt-1">
+              {tags.map((tag) => (
+                <button
+                  key={tag.id}
+                  title={tag.name}
+                  onClick={() => onSelectNav({ type: 'tag', tagId: tag.id })}
+                  aria-current={sameNav(activeNav, { type: 'tag', tagId: tag.id }) ? 'page' : undefined}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] aria-[current]:border-[var(--accent)] aria-[current]:text-[var(--accent)] max-[900px]:min-h-9"
+                >
+                  <Tag size={12} className="shrink-0" style={{ color: tag.color }} />
+                  <span className="truncate">{tag.name}</span>
+                  <span className="text-[11px] tabular-nums">{tag.count ?? 0}</span>
+                </button>
+              ))}
+            </div>
+          </Group>
+        )}
+      </nav>
+
+      <div className="flex h-10 shrink-0 items-center gap-2.5 border-t border-[var(--border-subtle)] px-5 text-[12px] text-[var(--ink-secondary)]">
+        <span className="size-1.5 rounded-full" style={{
+          background: warnings ? 'var(--amber)' : watcher?.running && watcher.watched_mounts ? 'var(--forest)' : 'var(--ink-muted)',
+        }} />
+        <span className="truncate">
+          {!watcher ? '本地索引' : scanning || watcher.pending_syncs ? '正在同步索引…' : warnings
+            ? '部分目录同步异常' : watcher.running && watcher.watched_mounts
+              ? '正在监听 ' + watcher.watched_mounts + ' 个目录' : '本地索引 · 未监听'}
+        </span>
       </div>
     </aside>
+  )
+
+  return onDismiss ? (
+    <dialog ref={dialog} className="nav-dialog" aria-label="侧边栏" onCancel={onDismiss}
+      onClick={(e) => { if (e.target === e.currentTarget) onDismiss() }}>
+      {panel}
+    </dialog>
+  ) : (
+    <div className="h-full w-[clamp(228px,18vw,244px)] shrink-0">{panel}</div>
   )
 }

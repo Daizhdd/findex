@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import scanner
+from app.main import create_app
+
+
+@pytest.fixture
+def client(tmp_path: Path):
+    app = create_app(db_path=tmp_path / "index.db", enable_watcher=False)
+    origin = "http://127.0.0.1:8765"
+    with TestClient(app, base_url=origin, headers={"Origin": origin}) as test_client:
+        yield test_client
+
+
+def mount(client: TestClient, root: Path) -> int:
+    res = client.post("/api/mounts", json={"path": str(root), "name": "测试目录"})
+    assert res.status_code == 200, res.text
+    return res.json()["mount"]["id"]
+
+
+def test_search_literal_characters_and_pasted_paths(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "档案"
+    (root / "财务!").mkdir(parents=True)
+    sample = root / "财务!" / "预算_50%.txt"
+    sample.write_bytes(b"x")
+    (root / "财务!" / "预算A50元.txt").write_bytes(b"y")
+    mount(client, root)
+
+    for term in ("%", "_", "预算_50%", r"财务!\预算_", str(sample).replace("\\", "/")):
+        found = client.get("/api/entries", params={"q": term}).json()
+        assert [item["name"] for item in found["items"]] == [sample.name]
+    for rules in ({"name_contains": "_"}, {"path_contains": r"财务!\预算_50%"}):
+        res = client.post("/api/collections/preview", json={"name": "测试", "rules": rules})
+        assert res.json()["total"] == 1
+
+
+def test_stable_paging_with_tied_sizes(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "files"
+    root.mkdir()
+    for i in range(227):
+        (root / f"文件{i}.txt").write_bytes(b"a")
+    mount(client, root)
+    params = {"limit": 200, "sort_by": "size"}
+    first = client.get("/api/entries", params=params).json()
+    last = client.get("/api/entries", params={**params, "offset": 200}).json()
+    assert first["total"] == last["total"] == 227
+    ids = [item["id"] for item in first["items"] + last["items"]]
+    assert len(ids) == len(set(ids)) == 227
+    assert ids == sorted(ids, reverse=True)
+
+
+def test_bounded_utf8_preview(tmp_path: Path, client: TestClient, monkeypatch) -> None:
+    root = tmp_path / "files"
+    root.mkdir()
+    target = root / "预览.txt"
+    text = "x" * (65536 - 1)
+    target.write_text(text + "好" * 20000, encoding="utf-8")
+    mount(client, root)
+    entry = client.get("/api/entries").json()["items"][0]
+    original_open = Path.open
+    reads = []
+
+    class GuardedFile:
+        def __enter__(self):
+            self.stream = original_open(target, "rb")
+            return self
+
+        def __exit__(self, *_args):
+            self.stream.close()
+
+        def read(self, size: int = -1) -> bytes:
+            reads.append(size)
+            return self.stream.read(size)
+
+    def guarded_open(path: Path, *args, **kwargs):
+        if path == target.resolve():
+            return GuardedFile()
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    preview = client.get(f"/api/entries/{entry['id']}/preview").json()
+    assert reads == [65537]
+    assert preview == {"kind": "text", "content": text, "truncated": True}
+
+
+def test_duplicate_detail_and_same_mtime_edits(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "files"
+    root.mkdir()
+    a, b = root / "a.txt", root / "b.txt"
+    for path in (a, b):
+        path.write_bytes(b"x" * 100_000)
+    mount_id = mount(client, root)
+    entry_id = client.get("/api/entries").json()["items"][0]["id"]
+    tag = client.post("/api/tags", json={"name": "复核"}).json()
+    client.put(f"/api/entries/{entry_id}/tags", json={"tag_ids": [tag["id"]]})
+    check = client.get("/api/health-checkup").json()
+    assert check["duplicate_group_count"] == 1
+    for item in check["duplicate_groups"][0]["items"]:
+        assert item["mount_path"] == str(root.resolve())
+        assert item["starred"] is False and item["is_project"] is False
+        assert isinstance(item["tags"], list)
+        if item["id"] == entry_id:
+            assert item["tags"][0]["name"] == tag["name"]
+        # Simulate a database upgraded from a version with persisted full hashes.
+        client.app.state.db.update_full_hash(item["id"], item["full_hash"])
+
+    before = b.stat()
+    with b.open("r+b") as stream:
+        stream.seek(50_000)
+        stream.write(b"y")
+    os.utime(b, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert client.post(f"/api/mounts/{mount_id}/scan").status_code == 200
+    assert client.get("/api/health-checkup").json()["duplicate_groups"] == []
+
+
+def test_duplicate_coverage_and_changed_files(tmp_path: Path, client: TestClient, monkeypatch) -> None:
+    root = tmp_path / "files"
+    root.mkdir()
+    for name in ("a", "b", "c", "d"):
+        (root / name).write_bytes(b"long" if name < "c" else b"xy")
+    mount(client, root)
+    monkeypatch.setattr(scanner, "DUPLICATE_GROUP_LIMIT", 1)
+    summary = client.get("/api/health-checkup").json()
+    assert summary["duplicate_check"] == {"checked_groups": 1, "truncated": True, "skipped_files": 0}
+    assert summary["duplicate_group_count"] == 1
+    full = client.get("/api/health-checkup?full=true").json()
+    assert full["duplicate_group_count"] == 2
+    assert full["duplicate_check"]["truncated"] is False
+
+    # A concurrent change must not contribute a stale match or a false all-clear.
+    original_hash = scanner.compute_full_hash
+
+    def hash_then_change(path: Path) -> str:
+        digest = original_hash(path)
+        if path.name == "a":
+            path.write_bytes(b"changed")
+        return digest
+
+    monkeypatch.setattr(scanner, "compute_full_hash", hash_then_change)
+    changed = client.get("/api/health-checkup").json()
+    assert changed["duplicate_group_count"] == 0
+    assert changed["duplicate_check"]["skipped_files"] == 1
+
+
+def test_preview_headers_keep_originals_isolated(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "docs"
+    root.mkdir()
+    (root / "书签.html").write_text("<p>书签</p>", encoding="utf-8")
+    (root / "图形.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+    (root / "样例.pdf").write_bytes(b"%PDF-1.4")
+    mount(client, root)
+    for item in client.get("/api/entries").json()["items"]:
+        base = f"/api/entries/{item['id']}"
+        raw = client.get(base + "/raw")
+        assert raw.status_code == 200
+        assert raw.headers["x-content-type-options"] == "nosniff"
+        if item["ext"] == ".pdf":
+            assert "content-disposition" not in raw.headers
+            assert raw.headers["content-type"] == "application/pdf"
+            continue
+        assert "sandbox" in raw.headers["content-security-policy"]
+        if item["ext"] == ".html":
+            assert raw.headers["content-disposition"].startswith("attachment")
+        else:
+            thumb = client.get(base + "/thumbnail")
+            assert "sandbox" in thumb.headers["content-security-policy"]

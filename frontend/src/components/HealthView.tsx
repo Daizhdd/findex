@@ -14,38 +14,66 @@ import { CategoryIcon } from './CategoryIcon'
 
 interface HealthViewProps {
   activities: ActivityLog[]
+  indexVersion: string | null
   onSelectEntry: (entry: EntryItem) => void
   onRevealEntry: (entry: EntryItem) => void
 }
 
 export function HealthView({
   activities,
+  indexVersion,
   onSelectEntry,
   onRevealEntry,
 }: HealthViewProps) {
   const [data, setData] = useState<HealthCheckupData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [request, setRequest] = useState({ full: false, version: indexVersion })
 
-  const load = () => {
-    setLoading(true)
-    api
-      .getHealthCheckup()
-      .then(setData)
-      .finally(() => setLoading(false))
-  }
-
+  // A full pass can be expensive. Mark a stale report instead of starting
+  // another disk-intensive check every time a watcher event fires.
   useEffect(() => {
-    load()
-  }, [])
+    const controller = new AbortController()
+    const { signal } = controller
+    setLoading(true)
+    setError('')
+    const start = setTimeout(() => {
+      api.getHealthCheckup(request.full, signal)
+        .then((result) => {
+          if (!signal.aborted) setData(result)
+        })
+        .catch((err) => {
+          if (!signal.aborted) setError(err instanceof Error ? err.message : '无法读取体检结果')
+        })
+        .finally(() => {
+          if (!signal.aborted) setLoading(false)
+        })
+    }, 0)
+    return () => {
+      clearTimeout(start)
+      controller.abort()
+    }
+  }, [request])
 
-  if (loading && !data) {
+  const reload = (full = false) => setRequest({ full, version: indexVersion })
+  if (error) {
     return (
-      <div className="py-20 text-center text-[13px] text-[var(--ink-muted)]">
-        正在执行只读 SHA-256 体检分析，请稍候...
+      <div role="alert" className="py-20 text-center text-[13px] text-[var(--crimson)]">
+        体检未完成：{error}
+        <button onClick={() => reload(request.full)} className="ml-3 underline cursor-pointer">重新体检</button>
+      </div>
+    )
+  }
+  if (loading || !data) {
+    return (
+      <div role="status" className="py-20 text-center text-[13px] text-[var(--ink-muted)]">
+        正在用 SHA-256 核对{request.full ? '全部' : ''}候选文件，大文件可能需要较长时间...
       </div>
     )
   }
 
+  const { checked_groups, truncated, skipped_files } = data.duplicate_check
+  const stale = request.version !== indexVersion
   const maxLargeSize = data?.largest_files?.[0]?.size || 1
 
   return (
@@ -65,13 +93,31 @@ export function HealthView({
           </p>
         </div>
         <button
-          onClick={load}
+          onClick={() => reload()}
           disabled={loading}
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] text-[12.5px] text-[var(--ink-primary)] cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>重新体检</span>
         </button>
+      </div>
+
+      <div role="status" className="space-y-1 text-[12.5px] text-[var(--ink-secondary)]">
+        <p>本次检查了 {checked_groups} 组候选文件。仅比对索引内非空单文件，不含折叠工程内部。</p>
+        {stale && <p className="text-[var(--amber)]">索引已有更新，请重新体检以查看最新结果。</p>}
+        {truncated && (
+          <p className="text-[var(--amber)]">
+            仅检查了体积最大的 {checked_groups} 组，结果不代表全部目录。
+            <button onClick={() => reload(true)} className="ml-2 cursor-pointer underline">
+              核对全部候选（可能耗时较长）
+            </button>
+          </p>
+        )}
+        {skipped_files > 0 && (
+          <p className="text-[var(--amber)]">
+            {skipped_files} 个文件缺少指纹、无法读取或已发生变化，未计入结果。请同步目录后再试。
+          </p>
+        )}
       </div>
 
       {/* Summary Metrics */}
@@ -132,7 +178,7 @@ export function HealthView({
         {(data?.duplicate_groups?.length ?? 0) === 0 ? (
           <div className="p-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[13px] text-[var(--ink-muted)] flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[var(--forest)]" />
-            <span>太干净了！当前纳管目录里没有发现内容完全重复的文件。</span>
+            <span>本次已核实的文件中未发现内容完全相同的副本。</span>
           </div>
         ) : (
           <div className="space-y-3">
@@ -146,7 +192,7 @@ export function HealthView({
                     {grp.count} 份相同副本 · 单份 {formatBytes(grp.size)}
                   </span>
                   <span className="font-mono-num text-[var(--amber)] font-medium">
-                    冗余 {formatBytes(grp.wasted_size)}
+                    潜在冗余 {formatBytes(grp.wasted_size)}
                   </span>
                 </div>
                 <div className="divide-y divide-[var(--border-subtle)]">

@@ -1,403 +1,274 @@
-import { useEffect, useState } from 'react'
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  Eye,
-  File,
-  Folder,
-  FolderOpen,
-  Plus,
-  Shield,
-  Star,
-  Tag as TagIcon,
-  X,
-} from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Check, Copy, ExternalLink, Eye, FolderOpen, Plus, X } from 'lucide-react'
 import { api } from '../api'
-import type { EntryItem, EntryPreview, TagItem } from '../types'
-import {
-  CATEGORY_STYLE,
-  formatBytes,
-  formatDateTime,
-  PROJECT_TYPE_LABELS,
-} from '../utils'
-import { CategoryIcon } from './CategoryIcon'
+import type { EntryItem, TagItem } from '../types'
+import { CATEGORY_STYLE, formatBytes, formatDateTime } from '../utils'
+import { Dialog } from './Dialog'
+import { FileMark, FilePreview, StarButton } from './FilePreview'
 
 interface DetailDrawerProps {
   entry: EntryItem
   allTags: TagItem[]
+  covered?: boolean
   onClose: () => void
   onEntryUpdated: (updated: EntryItem) => void
-  onTagsChanged: () => void
+  onToggleStar: (entry: EntryItem) => void
   onOpen: (entry: EntryItem) => void
   onReveal: (entry: EntryItem) => void
   onQuickLook: (entry: EntryItem) => void
   onNotify: (msg: string) => void
 }
 
-const TAG_PALETTE = ['#C5522D', '#2D7554', '#2B6294', '#B27816', '#784B88', '#5A564D']
+const TAG_PALETTE = [
+  ['陶红', '#C5522D'], ['松绿', '#2D7554'], ['深蓝', '#2B6294'],
+  ['琥珀', '#B27816'], ['紫藤', '#784B88'], ['岩灰', '#5A564D'],
+]
+const NARROW = '(max-width: 1080px)'
 
 export function DetailDrawer({
-  entry,
-  allTags,
-  onClose,
-  onEntryUpdated,
-  onTagsChanged,
-  onOpen,
-  onReveal,
-  onQuickLook,
-  onNotify,
+  entry, allTags, covered, onClose, onEntryUpdated, onToggleStar, onOpen, onReveal, onQuickLook, onNotify,
 }: DetailDrawerProps) {
-  const [preview, setPreview] = useState<EntryPreview | null>(null)
-  const [loadingPreview, setLoadingPreview] = useState(false)
-  const [note, setNote] = useState(entry.note || '')
+  const title = useId()
+  const editor = useId()
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(NARROW).matches ?? false)
+  const [draft, setDraft] = useState<string | null>(null)
+  const note = draft ?? entry.note ?? ''
+  const dirty = note !== (entry.note || '')
+  const [savingTags, setSavingTags] = useState(false)
   const [savingNote, setSavingNote] = useState(false)
+  const [noteError, setNoteError] = useState('')
+  const [tagError, setTagError] = useState('')
+  const [saved, setSaved] = useState(false)
   const [copied, setCopied] = useState(false)
   const [newTagName, setNewTagName] = useState('')
-  const [newTagColor, setNewTagColor] = useState(TAG_PALETTE[0])
+  const [newTagColor, setNewTagColor] = useState(TAG_PALETTE[0][1])
+  const inFlight = useRef<Promise<boolean> | null>(null)
+  const live = useRef(false)
+  const copyTimer = useRef<number | undefined>(undefined)
+  const style = CATEGORY_STYLE[entry.category] || CATEGORY_STYLE.other
+  const assignedTagIds = new Set(entry.tags.map(tag => tag.id))
 
   useEffect(() => {
-    setNote(entry.note || '')
-    setLoadingPreview(true)
-    setPreview(null)
-    let cancelled = false
-    api
-      .getEntryPreview(entry.id)
-      .then((res) => {
-        if (!cancelled) setPreview(res)
-      })
-      .catch(() => {
-        if (!cancelled) setPreview({ kind: 'none', reason: '预览加载失败' })
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPreview(false)
-      })
+    live.current = true
+    const query = window.matchMedia?.(NARROW)
+    const change = () => setNarrow(query.matches)
+    query?.addEventListener?.('change', change)
     return () => {
-      cancelled = true
+      live.current = false
+      clearTimeout(copyTimer.current)
+      query?.removeEventListener?.('change', change)
     }
-  }, [entry.id])
+  }, [])
 
-  const style = CATEGORY_STYLE[entry.category] || CATEGORY_STYLE.other
-  const assignedTagIds = new Set(entry.tags.map((t) => t.id))
-
-  const handleCopyPath = async () => {
+  const copyPath = async () => {
     try {
       await navigator.clipboard.writeText(entry.path)
+      if (!live.current) return
       setCopied(true)
       onNotify('已复制原文件完整路径')
-      setTimeout(() => setCopied(false), 1600)
+      clearTimeout(copyTimer.current)
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1600)
     } catch {
-      onNotify('复制失败，请手动复制')
+      onNotify('复制失败，可直接选中路径复制')
     }
   }
 
-  const handleToggleStar = async () => {
-    const updated = await api.updateEntry(entry.id, { starred: !entry.starred })
-    onEntryUpdated(updated)
-  }
-
-  const handleSaveNote = async () => {
-    if (note === (entry.note || '')) return
+  // Blur, Ctrl+Enter and dismissal can race. Wait for the same update and keep a failed draft.
+  const saveNote = () => {
+    if (inFlight.current) return inFlight.current
+    if (!dirty) return Promise.resolve(true)
     setSavingNote(true)
-    try {
-      const updated = await api.updateEntry(entry.id, { note })
+    setNoteError('')
+    inFlight.current = api.updateEntry(entry.id, { note }).then(updated => {
       onEntryUpdated(updated)
-      onNotify('备注已保存（仅写入本地索引，不改动原文件）')
-    } finally {
+      setDraft(current => current === note ? null : current)
+      setSaved(true)
+      onNotify('「' + entry.name + '」备注已保存')
+      return true
+    }).catch(err => {
+      const reason = err instanceof Error ? err.message : '请重试'
+      setNoteError(reason)
+      onNotify('「' + entry.name + '」备注保存失败：' + reason)
+      return false
+    }).finally(() => {
+      inFlight.current = null
       setSavingNote(false)
+    })
+    return inFlight.current
+  }
+  const close = () => {
+    if (!dirty && !inFlight.current) onClose()
+    else void saveNote().then(ok => { if (ok && live.current) onClose() })
+  }
+
+  const saveTags = async (tagId: number | null) => {
+    const name = newTagName.trim()
+    if (savingTags || (tagId === null && !name)) return
+    setTagError('')
+    setSavingTags(true)
+    try {
+      const next = new Set(assignedTagIds)
+      if (tagId !== null) {
+        if (next.has(tagId)) next.delete(tagId)
+        else next.add(tagId)
+      } else {
+        const tag = allTags.find(item => item.name === name) ?? await api.createTag(name, newTagColor)
+        next.add(tag.id)
+      }
+      onEntryUpdated(await api.setEntryTags(entry.id, Array.from(next)))
+      if (tagId === null) {
+        setNewTagName('')
+        onNotify('已添加标签「' + name + '」')
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : '标签保存失败'
+      setTagError(reason)
+      onNotify(reason)
+    } finally {
+      setSavingTags(false)
     }
   }
 
-  const handleToggleTag = async (tagId: number) => {
-    const next = new Set(assignedTagIds)
-    if (next.has(tagId)) next.delete(tagId)
-    else next.add(tagId)
-    const updated = await api.setEntryTags(entry.id, Array.from(next))
-    onEntryUpdated(updated)
-    onTagsChanged()
-  }
-
-  const handleCreateAndBindTag = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const clean = newTagName.trim()
-    if (!clean) return
-    const tag = await api.createTag(clean, newTagColor)
-    const next = Array.from(new Set([...Array.from(assignedTagIds), tag.id]))
-    const updated = await api.setEntryTags(entry.id, next)
-    setNewTagName('')
-    onEntryUpdated(updated)
-    onTagsChanged()
-    onNotify(`已添加标签「${tag.name}」`)
-  }
-
-  return (
-    <aside
-      className="w-[390px] xl:w-[420px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col animate-drawer z-20"
-      style={{ boxShadow: 'var(--shadow-drawer)' }}
-    >
-      {/* Header */}
-      <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-            style={{ backgroundColor: style.softVar, color: style.colorVar }}
-          >
-            <CategoryIcon category={entry.category} className="w-4 h-4" />
-          </span>
-          <span className="text-[13px] font-medium text-[var(--ink-secondary)] truncate">
-            {style.label}
-          </span>
+  if (narrow && covered) return null
+  const content = (
+    <aside className="fx-inspector" aria-labelledby={title} onKeyDown={event => {
+      if (!narrow && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.stopPropagation()
+        event.preventDefault()
+        close()
+      }
+    }}>
+      <header className="fx-header">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <FileMark entry={entry} />
+          <div className="min-w-0">
+            <p className="fx-sub truncate">{style.label}</p>
+            <h2 id={title} title={entry.name} className="truncate">{entry.name}</h2>
+          </div>
         </div>
         <div className="flex items-center gap-1">
-          <button
-            onClick={() => onQuickLook(entry)}
-            title="大屏秒预览 (快捷键 Space)"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-hover)] text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>大屏预览</span>
-          </button>
-          <button
-            onClick={handleToggleStar}
-            title={entry.starred ? '取消星标' : '收藏星标'}
-            className={`p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer ${
-              entry.starred ? 'text-[var(--amber)]' : 'text-[var(--ink-muted)]'
-            }`}
-          >
-            <Star className={`w-4 h-4 ${entry.starred ? 'fill-current' : ''}`} />
-          </button>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
+          <StarButton entry={entry} onToggle={onToggleStar} />
+          <button type="button" className="fx-btn fx-icon" aria-label="关闭详情" title="关闭详情 (Esc)" onClick={close}>
+            <X size={18} />
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-        {/* Title & Primary Actions */}
-        <div>
-          <h2 className="text-[16px] font-semibold text-[var(--ink-primary)] break-all leading-snug">
-            {entry.name}
-          </h2>
-          {entry.is_project && (
-            <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] bg-[var(--forest-soft)] text-[var(--forest)] font-medium">
-              <Shield className="w-3.5 h-3.5" />
-              <span>
-                受保护工程单元（{PROJECT_TYPE_LABELS[entry.project_type] || entry.project_type}）·
-                内部含 {entry.project_file_count} 个文件，已自动折叠防拆分
-              </span>
-            </div>
-          )}
-
-          <div className="mt-3.5 grid grid-cols-2 gap-2">
-            <button
-              onClick={() => onOpen(entry)}
-              className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12.5px] font-medium transition-colors cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>默认程序打开</span>
+      <div className="fx-scroll space-y-5 px-[18px] py-4">
+        <section aria-label="预览与操作">
+          <div className="mb-3 flex flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+            <FilePreview entry={entry} compact onOpen={onOpen} />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" className="fx-btn fx-main" title="使用系统默认程序打开" onClick={() => onOpen(entry)}>
+              <ExternalLink size={15} />打开
             </button>
-            <button
-              onClick={() => onReveal(entry)}
-              className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] text-[var(--ink-primary)] text-[12.5px] font-medium transition-colors cursor-pointer"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              <span>资源管理器定位</span>
+            <button type="button" className="fx-btn fx-outline" title="大屏预览 (Space)" onClick={() => onQuickLook(entry)}>
+              <Eye size={15} />预览
+            </button>
+            <button type="button" className="fx-btn fx-outline" title="在资源管理器中定位" onClick={() => onReveal(entry)}>
+              <FolderOpen size={15} />定位
             </button>
           </div>
-        </div>
+        </section>
 
-        {/* Live Lightweight Preview */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
-          {loadingPreview ? (
-            <div className="h-44 flex items-center justify-center text-[12px] text-[var(--ink-muted)]">
-              正在加载轻预览...
-            </div>
-          ) : preview?.kind === 'image' && preview.url ? (
-            <div className="p-2 flex items-center justify-center bg-[var(--bg-canvas)]">
-              <img
-                src={preview.url}
-                alt={entry.name}
-                className="max-h-64 rounded-lg object-contain"
-              />
-            </div>
-          ) : preview?.kind === 'audio' && preview.url ? (
-            <div className="p-4">
-              <div className="text-[12px] text-[var(--ink-secondary)] mb-2">音频直出试听</div>
-              <audio controls src={preview.url} className="w-full h-9" />
-            </div>
-          ) : preview?.kind === 'video' && preview.url ? (
-            <video controls src={preview.url} className="w-full max-h-60 bg-black" />
-          ) : preview?.kind === 'pdf' && preview.url ? (
-            <iframe
-              src={preview.url}
-              title={entry.name}
-              className="w-full h-64 border-0 bg-white"
-            />
-          ) : preview?.kind === 'text' ? (
-            <div className="p-3">
-              <pre className="text-[11.5px] leading-relaxed font-mono-num text-[var(--ink-primary)] max-h-60 overflow-auto whitespace-pre-wrap break-all m-0">
-                {preview.content}
-              </pre>
-              {preview.truncated && (
-                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--ink-muted)]">
-                  仅预览前 64 KB，点击上方「默认程序打开」查看完整内容
-                </div>
-              )}
-            </div>
-          ) : preview?.kind === 'project' ? (
-            <div className="p-3">
-              <div className="text-[11.5px] font-medium text-[var(--ink-secondary)] mb-2">
-                工程顶层结构预览（共 {entry.project_file_count} 个内部文件）
+        <section className="space-y-2.5">
+          <h3 className="fx-label">原文件信息</h3>
+          <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-[12.5px]">
+            {[
+              ['所属挂载', entry.mount_name], ['大小', formatBytes(entry.size)], ['修改时间', formatDateTime(entry.mtime)],
+            ].map(([name, value]) => (
+              <div className="contents" key={name}>
+                <dt className="fx-sub">{name}</dt><dd className="text-right">{value}</dd>
               </div>
-              <div className="max-h-52 overflow-y-auto space-y-1">
-                {(preview.children || []).map((c) => (
-                  <div
-                    key={c.name}
-                    className="flex items-center gap-2 text-[12px] text-[var(--ink-primary)] py-0.5"
-                  >
-                    {c.is_dir ? (
-                      <Folder className="w-3.5 h-3.5 text-[var(--amber)] shrink-0" />
-                    ) : (
-                      <File className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
-                    )}
-                    <span className="truncate font-mono-num">{c.name}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="px-4 py-6 text-center text-[12px] text-[var(--ink-muted)]">
-              {preview?.reason || '该格式暂不支持内嵌预览'}
-            </div>
-          )}
-        </div>
-
-        {/* Metadata Table */}
-        <div className="space-y-2 text-[12.5px]">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            原始档案信息（只读）
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] divide-y divide-[var(--border-subtle)]">
-            <div className="px-3.5 py-2.5 flex items-start justify-between gap-3">
-              <span className="text-[var(--ink-muted)] shrink-0">完整路径</span>
-              <div className="flex items-start gap-1.5 min-w-0">
-                <span className="font-mono-num text-[11.5px] text-[var(--ink-primary)] break-all text-right">
-                  {entry.path}
-                </span>
-                <button
-                  onClick={handleCopyPath}
-                  title="复制路径"
-                  className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] shrink-0 cursor-pointer"
-                >
-                  {copied ? (
-                    <Check className="w-3.5 h-3.5 text-[var(--forest)]" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
+            ))}
+            <div className="col-span-2 flex items-start gap-2 rounded-[10px] bg-[var(--bg-canvas)] p-2.5">
+              <dt className="sr-only">完整路径</dt>
+              <dd className="fx-location min-w-0 flex-1 select-all self-center text-[12px]">{entry.path}</dd>
+              <dd>
+                <button type="button" className="fx-btn fx-icon fx-outline" onClick={copyPath}
+                  title="复制路径" aria-label={copied ? '路径已复制' : '复制路径'}>
+                  {copied ? <Check size={15} className="text-[var(--forest)]" /> : <Copy size={15} />}
                 </button>
-              </div>
+              </dd>
             </div>
-            <div className="px-3.5 py-2 flex items-center justify-between">
-              <span className="text-[var(--ink-muted)]">所属挂载</span>
-              <span className="text-[var(--ink-primary)]">{entry.mount_name}</span>
-            </div>
-            <div className="px-3.5 py-2 flex items-center justify-between">
-              <span className="text-[var(--ink-muted)]">文件体积</span>
-              <span className="font-mono-num text-[var(--ink-primary)]">
-                {formatBytes(entry.size)}
-              </span>
-            </div>
-            <div className="px-3.5 py-2 flex items-center justify-between">
-              <span className="text-[var(--ink-muted)]">修改时间</span>
-              <span className="font-mono-num text-[var(--ink-primary)]">
-                {formatDateTime(entry.mtime)}
-              </span>
-            </div>
-          </div>
-        </div>
+          </dl>
+        </section>
 
-        {/* Multi-dimensional Tags */}
-        <div className="space-y-2.5">
+        <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4" aria-busy={savingTags}>
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              多维虚拟标签
-            </span>
-            <span className="text-[11px] text-[var(--ink-muted)]">点击切换绑定</span>
+            <h3 className="fx-label">标签</h3>
+            <span className="fx-sub" role="status">{savingTags ? '保存中…' : '已选 ' + assignedTagIds.size + ' 个'}</span>
           </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {allTags.map((t) => {
-              const active = assignedTagIds.has(t.id)
+          {!!allTags.length && <div className="flex flex-wrap gap-1.5">
+            {allTags.map(tag => {
+              const active = assignedTagIds.has(tag.id)
               return (
-                <button
-                  key={t.id}
-                  onClick={() => handleToggleTag(t.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] border transition-all cursor-pointer ${
-                    active
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  <TagIcon className="w-3 h-3" style={{ color: t.color }} />
-                  <span>{t.name}</span>
+                <button key={tag.id} type="button" className="fx-btn fx-outline max-w-full" aria-pressed={active}
+                  disabled={savingTags} onClick={() => saveTags(tag.id)}>
+                  <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} />
+                  <span className="truncate" title={tag.name}>{tag.name}</span>{active && <Check size={13} />}
                 </button>
               )
             })}
-          </div>
-
-          <form onSubmit={handleCreateAndBindTag} className="flex items-center gap-1.5 pt-1">
-            <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-              {TAG_PALETTE.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setNewTagColor(c)}
-                  className={`w-3.5 h-3.5 rounded-full cursor-pointer transition-transform ${
-                    newTagColor === c ? 'scale-125 ring-2 ring-[var(--ink-primary)]/40' : ''
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
+          </div>}
+          <form className="space-y-2" onSubmit={e => { e.preventDefault(); void saveTags(null) }}>
+            <div className="flex gap-2">
+              <input type="text" value={newTagName} maxLength={40} aria-label="新标签名称" placeholder="新建标签"
+                className="fx-field flex-1" disabled={savingTags}
+                onChange={e => setNewTagName(e.target.value)} />
+              <button type="submit" className="fx-btn fx-outline" disabled={!newTagName.trim() || savingTags}>
+                <Plus size={14} />添加
+              </button>
+            </div>
+            <div role="group" aria-label="标签颜色" className="flex flex-wrap gap-1">
+              {TAG_PALETTE.map(([name, color]) => (
+                <button key={color} type="button" disabled={savingTags} aria-label={name} title={name}
+                  aria-pressed={newTagColor === color} onClick={() => setNewTagColor(color)}
+                  className="grid size-7 cursor-pointer place-items-center rounded-full hover:bg-[var(--bg-hover)]">
+                  <span className="grid size-[18px] place-items-center rounded-full" style={{ backgroundColor: color }}>
+                    {newTagColor === color && <Check size={12} color="#fff" strokeWidth={3} />}
+                  </span>
+                </button>
               ))}
             </div>
-            <input
-              type="text"
-              value={newTagName}
-              onChange={(e) => setNewTagName(e.target.value)}
-              placeholder="新建标签..."
-              className="flex-1 min-w-0 h-8 px-2.5 rounded-lg text-[12px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-[var(--accent)]"
-            />
-            <button
-              type="submit"
-              className="h-8 px-2.5 rounded-lg bg-[var(--bg-hover)] hover:bg-[var(--accent)] hover:text-white text-[var(--ink-primary)] text-[12px] transition-colors cursor-pointer flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>添加</span>
-            </button>
           </form>
-        </div>
+          {tagError && <p role="alert" className="fx-error">{tagError}</p>}
+        </section>
 
-        {/* Local Note */}
-        <div className="space-y-2">
+        <section className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              档案备注（不修改原文件）
+            <label className="fx-label" htmlFor={editor}>备注</label>
+            <span role="status" className="fx-sub">
+              {savingNote ? '保存中…' : dirty ? '未保存' : saved ? '已保存' : '仅保存在拾序'}
             </span>
-            {savingNote && <span className="text-[11px] text-[var(--accent)]">保存中...</span>}
           </div>
-          <textarea
-            rows={3}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            onBlur={handleSaveNote}
-            placeholder="写点方便以后检索的线索，例如项目背景、来源链接或用途..."
-            className="w-full p-3 rounded-xl text-[12.5px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-[var(--accent)] resize-none"
-          />
-        </div>
+          <textarea id={editor} rows={3} value={note} className="fx-field block w-full resize-y"
+            placeholder="记录来源、用途或检索线索…" readOnly={savingNote}
+            onChange={event => { setDraft(event.target.value); setNoteError(''); setSaved(false) }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault()
+                void saveNote()
+              }
+            }}
+            onBlur={() => void saveNote()} />
+          {noteError ? (
+            <div role="alert" className="fx-error">
+              <p>保存失败：{noteError}</p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" className="fx-btn fx-outline" onClick={() => void saveNote()}>重试保存</button>
+                <button type="button" className="fx-btn" onClick={() => { setDraft(null); setNoteError('') }}>放弃修改</button>
+              </div>
+            </div>
+          ) : <p className="fx-sub">移开焦点或按 Ctrl + Enter 保存，不修改原文件。</p>}
+        </section>
       </div>
     </aside>
   )
+
+  return narrow ? (
+    <Dialog kind="detail" label={'详情：' + entry.name} returnEntryId={entry.id} onClose={close}>{content}</Dialog>
+  ) : content
 }

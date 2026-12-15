@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 import time
 from pathlib import Path
@@ -10,133 +11,175 @@ from watchdog.observers import Observer
 
 from .config import DEFAULT_IGNORE_DIRS, TEMP_FILE_EXTENSIONS, TEMP_FILE_PREFIXES
 from .db import Database
-from .scanner import scan_mount
+from .scanner import is_index_artifact, scan_mount
 
 
 class _MountEventHandler(FileSystemEventHandler):
-    def __init__(self, manager: "WatcherManager", mount_id: int) -> None:
+    def __init__(self, manager: "WatcherManager", mount_id: int, root: Path) -> None:
         super().__init__()
         self.manager = manager
         self.mount_id = mount_id
+        self.root = root
+        self.db_path = manager.db.db_path.resolve()
 
-    def _should_ignore(self, src_path: str) -> bool:
-        p = Path(src_path)
-        for part in p.parts:
+    def _should_ignore(self, path: Path) -> bool:
+        if not path.is_relative_to(self.root) or is_index_artifact(path, self.db_path):
+            return True
+        for part in path.relative_to(self.root).parts:
             if part in DEFAULT_IGNORE_DIRS or part.startswith(".findex"):
                 return True
-        name = p.name.lower()
-        if name.startswith(TEMP_FILE_PREFIXES) or p.suffix.lower() in TEMP_FILE_EXTENSIONS:
-            return True
-        return False
+        return path.name.lower().startswith(TEMP_FILE_PREFIXES) or path.suffix.lower() in TEMP_FILE_EXTENSIONS
 
     def on_any_event(self, event: FileSystemEvent) -> None:
-        src = str(event.src_path)
-        if self._should_ignore(src):
+        # Read-only hashing itself emits opened/closed_no_write on Linux.
+        # Parent directory modifications are redundant with child changes.
+        if event.event_type not in {"created", "deleted", "modified", "moved"}:
             return
-        self.manager.schedule_rescan(self.mount_id, event.event_type, src)
+        if event.is_directory and event.event_type == "modified":
+            return
+        # Atomic saves often rename a temporary (ignored) file into place.
+        for candidate in (event.src_path, event.dest_path):
+            if candidate and not self._should_ignore(Path(os.fsdecode(candidate))):
+                self.manager.schedule_rescan(self.mount_id)
+                return
 
 
 class WatcherManager:
-    """Manages non-intrusive Watchdog observers with debounced rescanning."""
+    """One debounced worker. A burst creates at most one pending job per mount."""
 
     def __init__(self, db: Database, debounce_seconds: float = 1.2) -> None:
         self.db = db
         self.debounce_seconds = debounce_seconds
-        self._lock = threading.RLock()
+        self._lifecycle = threading.RLock()
+        self._condition = threading.Condition()
         self._observer: Observer | None = None
+        self._worker: threading.Thread | None = None
         self._watches: dict[int, Any] = {}
-        self._timers: dict[int, threading.Timer] = {}
-        self._running = False
+        self._pending: dict[int, tuple[float, float]] = {}
+        self._active: int | None = None
+        self._errors: dict[int, str] = {}
         self._last_event_at: float | None = None
         self._events_handled = 0
 
     def start(self) -> None:
-        with self._lock:
-            if self._running:
+        with self._lifecycle:
+            if self._observer is not None:
                 return
-            self._observer = Observer()
-            self._observer.daemon = True
-            self._observer.start()
-            self._running = True
+            observer = Observer()
+            observer.daemon = True
+            observer.start()
+            self._observer = observer
             self.sync_mounts()
+            with self._condition:
+                # Reconcile changes made while the app was closed, off the startup path.
+                now = time.monotonic()
+                self._pending.update({mid: (now, now) for mid in self._watches})
+                self._worker = threading.Thread(target=self._run, daemon=True, name="findex-rescan")
+                self._worker.start()
 
     def stop(self) -> None:
-        with self._lock:
-            for timer in self._timers.values():
-                timer.cancel()
-            self._timers.clear()
-            if self._observer:
-                try:
-                    self._observer.stop()
-                    self._observer.join(timeout=3.0)
-                except Exception:
-                    pass
-                self._observer = None
-            self._watches.clear()
-            self._running = False
+        with self._lifecycle:
+            with self._condition:
+                observer, self._observer = self._observer, None
+                worker, self._worker = self._worker, None
+                self._pending.clear()
+                self._watches.clear()
+                self._errors.clear()
+                self._active = None
+                self._condition.notify_all()
+            # Never call watchdog with the callback's condition held.
+            if observer:
+                observer.stop()
+                observer.join(timeout=3.0)
+            if worker:
+                worker.join(timeout=3.0)
 
     def sync_mounts(self) -> None:
-        """Align active filesystem watches with enabled mounts in SQLite."""
-        with self._lock:
-            if not self._running or not self._observer:
+        """Align watches, reporting unavailable roots and registration failures."""
+        with self._lifecycle:
+            observer = self._observer
+            if not observer:
                 return
-            mounts = {
-                m["id"]: m
-                for m in self.db.list_mounts()
-                if m["enabled"] and Path(m["path"]).exists()
-            }
-
-            # Remove obsolete watches
-            for mid in list(self._watches.keys()):
-                if mid not in mounts:
-                    try:
-                        self._observer.unschedule(self._watches[mid])
-                    except Exception:
-                        pass
-                    del self._watches[mid]
-
-            # Add new watches
-            for mid, mount in mounts.items():
-                if mid not in self._watches:
-                    try:
-                        handler = _MountEventHandler(self, mid)
-                        watch = self._observer.schedule(handler, mount["path"], recursive=True)
+            mounts = {m["id"]: m for m in self.db.list_mounts() if m["enabled"]}
+            available = {mid for mid, m in mounts.items() if Path(m["path"]).is_dir()}
+            with self._condition:
+                obsolete = [self._watches.pop(mid) for mid in self._watches.keys() - available]
+                for mid in self._pending.keys() - available:
+                    self._pending.pop(mid)
+                self._errors = {
+                    mid: m["scan_error"] if mid in available else "挂载目录不存在或不可访问"
+                    for mid, m in mounts.items() if m["scan_error"] or mid not in available
+                }
+            for watch in obsolete:
+                # Watchdog may already have removed a watch on a deleted directory.
+                try:
+                    observer.unschedule(watch)
+                except KeyError:
+                    continue
+            for mid in available - self._watches.keys():
+                path = mounts[mid]["path"]
+                try:
+                    handler = _MountEventHandler(self, mid, Path(path))
+                    watch = observer.schedule(handler, path, recursive=True)
+                except Exception as exc:
+                    with self._condition:
+                        self._errors[mid] = f"启动监听失败：{exc}"
+                else:
+                    with self._condition:
                         self._watches[mid] = watch
-                    except Exception:
-                        continue
 
-    def schedule_rescan(self, mount_id: int, event_type: str, src_path: str) -> None:
-        with self._lock:
+    def schedule_rescan(self, mount_id: int) -> None:
+        with self._condition:
+            if mount_id not in self._watches:
+                return
             self._last_event_at = time.time()
             self._events_handled += 1
-            existing = self._timers.get(mount_id)
-            if existing:
-                existing.cancel()
+            now = time.monotonic()
+            # Keep coalescing until quiet, but do not starve continuously changing roots.
+            _, deadline = self._pending.get(mount_id, (now, now + 5 * self.debounce_seconds))
+            self._pending[mount_id] = (min(now + self.debounce_seconds, deadline), deadline)
+            self._condition.notify()
 
-            def _run() -> None:
-                with self._lock:
-                    self._timers.pop(mount_id, None)
-                try:
-                    scan_mount(self.db, mount_id)
-                    self.db.log_activity(
-                        "watch_sync",
-                        f"监听到变动 ({event_type})，已自动同步索引",
-                        Path(src_path).name,
-                    )
-                except Exception:
-                    pass
-
-            t = threading.Timer(self.debounce_seconds, _run)
-            t.daemon = True
-            self._timers[mount_id] = t
-            t.start()
+    def _run(self) -> None:
+        while True:
+            with self._condition:
+                if self._worker is not threading.current_thread():
+                    return
+                if not self._pending:
+                    self._condition.wait()
+                    continue
+                mid = min(self._pending, key=self._pending.get)
+                delay = self._pending[mid][0] - time.monotonic()
+                if delay > 0:
+                    self._condition.wait(timeout=delay)
+                    continue
+                self._pending.pop(mid)
+                self._active = mid
+            try:
+                result = scan_mount(self.db, mid, background=True)
+                error = result.get("error")
+            except Exception as exc:
+                error = str(exc) or type(exc).__name__
+            with self._condition:
+                if self._worker is not threading.current_thread():
+                    return
+                self._active = None
+                if mid in self._watches:
+                    if error:
+                        self._errors[mid] = error
+                    else:
+                        self._errors.pop(mid, None)
 
     def status(self) -> dict[str, Any]:
-        with self._lock:
+        with self._condition:
+            pending = set(self._pending)
+            if self._active is not None:
+                pending.add(self._active)
             return {
-                "running": self._running,
+                "running": self._observer is not None and self._observer.is_alive(),
                 "watched_mounts": len(self._watches),
-                "pending_syncs": len(self._timers),
+                "pending_syncs": len(pending),
                 "events_handled": self._events_handled,
                 "last_event_at": self._last_event_at,
+                "errors": dict(self._errors),
             }

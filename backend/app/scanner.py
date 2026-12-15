@@ -3,6 +3,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from .config import (
     PROJECT_MARKER_FILES,
     TEMP_FILE_EXTENSIONS,
     TEMP_FILE_PREFIXES,
+    THUMB_DIR,
 )
 from .db import Database
 
@@ -80,79 +82,111 @@ def detect_project_type(dir_path: Path) -> str | None:
     """Inspect direct children of dir_path to decide if it is an atomic project/app unit."""
     has_exe = False
     has_dll = False
-    try:
-        with os.scandir(dir_path) as it:
-            for entry in it:
-                name = entry.name
-                if name == ".findex-unit" or name == ".organizeignore":
-                    return "protected-unit"
-                if name in PROJECT_MARKER_FILES:
-                    return PROJECT_MARKER_FILES[name]
-                ext = Path(name).suffix.lower()
-                if ext in PROJECT_MARKER_EXTS:
-                    return PROJECT_MARKER_EXTS[ext]
-                if ext == ".exe":
-                    has_exe = True
-                elif ext == ".dll":
-                    has_dll = True
-    except OSError:
-        return None
+    with os.scandir(dir_path) as it:
+        for entry in it:
+            name = entry.name
+            if name == ".findex-unit" or name == ".organizeignore":
+                return "protected-unit"
+            if name in PROJECT_MARKER_FILES:
+                return PROJECT_MARKER_FILES[name]
+            ext = Path(name).suffix.lower()
+            if ext in PROJECT_MARKER_EXTS:
+                return PROJECT_MARKER_EXTS[ext]
+            if ext == ".exe":
+                has_exe = True
+            elif ext == ".dll":
+                has_dll = True
     if has_exe and has_dll:
         return "portable-app"
     return None
 
 
-def _summarize_project_dir(dir_path: Path, extra_patterns: list[str]) -> tuple[int, int, float]:
-    """Compute total size, file count, and latest mtime of a folded project directory."""
-    total_size = 0
-    file_count = 0
-    latest_mtime = 0.0
-    try:
-        st = dir_path.stat()
-        latest_mtime = st.st_mtime
-    except OSError:
-        pass
+def _entry_stat(entry: os.DirEntry) -> os.stat_result:
+    # Windows DirEntry.stat may return zero for st_ino, st_dev and st_nlink.
+    if os.name == "nt":
+        return os.stat(entry.path, follow_symlinks=False)
+    return entry.stat(follow_symlinks=False)
 
+
+def _is_link(st: os.stat_result) -> bool:
+    return stat.S_ISLNK(st.st_mode) or (
+        os.name == "nt" and getattr(st, "st_reparse_tag", None) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    )
+
+
+def _file_key(st: os.stat_result) -> str:
+    """File ID + version; hard links and devices without reliable IDs are never guessed."""
+    if not st.st_ino or st.st_nlink != 1 or not st.st_size:
+        return ""
+    birth = getattr(st, "st_birthtime_ns", "")
+    return f"{st.st_dev}:{st.st_ino}:{birth}:{st.st_size}:{st.st_mtime_ns}"
+
+
+def is_index_artifact(path: Path, db_path: Path) -> bool:
+    # A user may mount a parent of Findex itself. Never index/watch our own
+    # SQLite writes, sidecar files or thumbnail cache.
+    return path.is_relative_to(THUMB_DIR) or (
+        path.parent == db_path.parent and path.name in {
+            db_path.name, db_path.name + "-wal", db_path.name + "-shm", db_path.name + "-journal",
+        }
+    )
+
+
+def _summarize_project_dir(
+    dir_path: Path, extra_patterns: list[str], db_path: Path
+) -> tuple[int, int, float]:
+    """Bubble up errors instead of replacing a complete summary with a partial size."""
+    total_size = file_count = 0
+    latest_mtime = dir_path.stat().st_mtime
     stack = [dir_path]
     while stack:
         current = stack.pop()
-        try:
-            with os.scandir(current) as it:
-                for entry in it:
-                    name = entry.name
-                    try:
-                        if entry.is_symlink():
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            if name in DEFAULT_IGNORE_DIRS or name.startswith(".findex"):
-                                continue
-                            if any(fnmatch.fnmatch(name, p) for p in extra_patterns if p):
-                                continue
-                            stack.append(Path(entry.path))
-                        elif entry.is_file(follow_symlinks=False):
-                            st = entry.stat(follow_symlinks=False)
-                            total_size += st.st_size
-                            file_count += 1
-                            if st.st_mtime > latest_mtime:
-                                latest_mtime = st.st_mtime
-                    except OSError:
-                        continue
-        except OSError:
-            continue
+        with os.scandir(current) as it:
+            for entry in it:
+                path = Path(entry.path)
+                if is_index_artifact(path, db_path) or _matches_ignore(
+                    entry.name, str(path.relative_to(dir_path)), extra_patterns
+                ):
+                    continue
+                st = _entry_stat(entry)
+                if _is_link(st):
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    stack.append(path)
+                elif stat.S_ISREG(st.st_mode):
+                    total_size += st.st_size
+                    file_count += 1
+                    latest_mtime = max(latest_mtime, st.st_mtime)
     return total_size, file_count, latest_mtime
 
 
-def scan_mount(db: Database, mount_id: int) -> dict[str, Any]:
-    """Perform a non-destructive read-only scan of a mounted root directory."""
+def scan_mount(db: Database, mount_id: int, *, background: bool = False) -> dict[str, Any]:
+    """Serialize the entire walk and commit, not just the final SQLite write."""
+    with db.scan_lock(mount_id):
+        mount = db.get_mount(mount_id)
+        if not mount:
+            raise ValueError(f"Mount {mount_id} not found")
+        if background and not mount["enabled"]:
+            return {"mount_id": mount_id, "skipped": True}
+        try:
+            return _scan_locked(db, mount, background)
+        except OSError as exc:
+            db.record_scan_failure(mount_id, str(exc))
+            if not background or str(exc) != mount["scan_error"]:
+                db.log_activity("scan_failed", f"扫描「{mount['name']}」失败，保留原索引", str(exc))
+            raise
+
+
+def _scan_locked(db: Database, mount: dict[str, Any], background: bool) -> dict[str, Any]:
     t0 = time.perf_counter()
-    mount = db.get_mount(mount_id)
-    if not mount:
-        raise ValueError(f"Mount {mount_id} not found")
-
+    mount_id = mount["id"]
     root = Path(mount["path"])
-    if not root.exists() or not root.is_dir():
-        raise FileNotFoundError(f"Directory does not exist: {root}")
-
+    if not root.is_dir():
+        raise FileNotFoundError(f"目录不存在或不可访问：{root}")
+    if root.resolve(strict=True) != root:
+        raise OSError("挂载目录指向已改变，保留原索引")
+    db.check_mount_overlap(mount_id, root)
+    db_path = db.db_path.resolve()
     fold_projects: bool = bool(mount["fold_projects"])
     extra_patterns: list[str] = list(mount.get("ignore_patterns") or [])
 
@@ -161,6 +195,15 @@ def scan_mount(db: Database, mount_id: int) -> dict[str, Any]:
     file_count = 0
     project_count = 0
     total_size = 0
+
+    error_count = 0
+    first_error = ""
+
+    def note_error(path: Path, exc: OSError) -> None:
+        nonlocal error_count, first_error
+        error_count += 1
+        if not first_error:
+            first_error = f"{path.relative_to(root)}：{exc}"
 
     # Iterative BFS/DFS traversal. Root directory itself is never folded.
     stack: list[Path] = [root]
@@ -171,28 +214,26 @@ def scan_mount(db: Database, mount_id: int) -> dict[str, Any]:
                 for entry in it:
                     name = entry.name
                     entry_path = Path(entry.path)
+                    rel_path = str(entry_path.relative_to(root))
+                    if is_index_artifact(entry_path, db_path) or _matches_ignore(
+                        name, rel_path, extra_patterns
+                    ):
+                        continue
                     try:
-                        rel_path = str(entry_path.relative_to(root))
-                    except ValueError:
-                        rel_path = name
-
-                    try:
-                        if entry.is_symlink():
+                        st = _entry_stat(entry)
+                        if _is_link(st):
                             continue
-                        if entry.is_dir(follow_symlinks=False):
-                            if _matches_ignore(name, rel_path, extra_patterns):
-                                continue
+                        if stat.S_ISDIR(st.st_mode):
                             if fold_projects:
                                 proj_type = detect_project_type(entry_path)
                                 if proj_type:
                                     p_size, p_files, p_mtime = _summarize_project_dir(
-                                        entry_path, extra_patterns
+                                        entry_path, extra_patterns, db_path
                                     )
-                                    st = entry.stat(follow_symlinks=False)
                                     rec = {
-                                        "path": str(entry_path.resolve()),
+                                        "path": str(entry_path),
                                         "rel_path": rel_path.replace("\\", "/"),
-                                        "parent_dir": str(current.resolve()),
+                                        "parent_dir": str(current),
                                         "name": name,
                                         "ext": "",
                                         "is_project": True,
@@ -212,20 +253,19 @@ def scan_mount(db: Database, mount_id: int) -> dict[str, Any]:
                                     total_size += p_size
                                     continue
                             stack.append(entry_path)
-                        elif entry.is_file(follow_symlinks=False):
+                        elif stat.S_ISREG(st.st_mode):
                             ext = entry_path.suffix.lower()
                             if _is_temp_file(name, ext):
                                 continue
-                            if _matches_ignore(name, rel_path, extra_patterns):
-                                continue
-                            st = entry.stat(follow_symlinks=False)
                             size = st.st_size
                             qhash = compute_quick_hash(entry_path, size)
+                            if size and not qhash:
+                                raise OSError("无法读取文件指纹")
                             cat = classify_extension(ext, is_project=False)
                             rec = {
-                                "path": str(entry_path.resolve()),
+                                "path": str(entry_path),
                                 "rel_path": rel_path.replace("\\", "/"),
-                                "parent_dir": str(current.resolve()),
+                                "parent_dir": str(current),
                                 "name": name,
                                 "ext": ext,
                                 "is_project": False,
@@ -236,6 +276,7 @@ def scan_mount(db: Database, mount_id: int) -> dict[str, Any]:
                                 "mtime": st.st_mtime,
                                 "ctime": st.st_ctime,
                                 "quick_hash": qhash,
+                                "file_key": _file_key(st),
                             }
                             records.append(rec)
                             tags = suggest_auto_tags(name, ext, False, "")
@@ -243,36 +284,28 @@ def scan_mount(db: Database, mount_id: int) -> dict[str, Any]:
                                 auto_tag_queue.append((rec["path"], tags))
                             file_count += 1
                             total_size += size
-                    except OSError:
-                        continue
-        except OSError:
-            continue
+                    except OSError as exc:
+                        note_error(entry_path, exc)
+        except OSError as exc:
+            note_error(current, exc)
 
-    _, removed = db.upsert_entries_for_mount(mount_id, records)
-
-    # Apply lightweight auto tags without overwriting manual tags
-    if auto_tag_queue:
-        with db.connect() as conn:
-            path_to_id = {
-                r["path"]: r["id"]
-                for r in conn.execute(
-                    "SELECT id, path FROM entries WHERE mount_id = ?", (mount_id,)
-                ).fetchall()
-            }
-        for p, tag_specs in auto_tag_queue:
-            eid = path_to_id.get(p)
-            if eid is not None:
-                db.ensure_auto_tags(eid, tag_specs)
-
-    db.update_mount_stats(mount_id, file_count, project_count, total_size)
-    duration_ms = int((time.perf_counter() - t0) * 1000)
-    db.log_activity(
-        "scan_completed",
-        f"扫描「{mount['name']}」完成：{file_count} 个文件，{project_count} 个折叠项目",
-        f"耗时 {duration_ms}ms，移除失效记录 {removed} 条",
+    error = f"扫描不完整，保留未读取的索引。首个错误：{first_error}" if error_count else ""
+    _, removed = db.upsert_entries_for_mount(
+        mount_id, records, error_count=error_count, error=error, auto_tags=auto_tag_queue
     )
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    if not background or error != mount["scan_error"]:
+        db.log_activity(
+            "scan_partial" if error_count else "scan_completed",
+            f"扫描「{mount['name']}」{'不完整' if error_count else '完成'}："
+            f"{file_count} 个文件，{project_count} 个折叠项目",
+            error or f"耗时 {duration_ms}ms，隐藏失联记录 {removed} 条",
+        )
     return {
         "mount_id": mount_id,
+        "partial": bool(error_count),
+        "error_count": error_count,
+        **({"error": error} if error else {}),
         "scanned_files": file_count,
         "folded_projects": project_count,
         "removed_entries": removed,
@@ -281,24 +314,47 @@ def scan_mount(db: Database, mount_id: int) -> dict[str, Any]:
     }
 
 
-def resolve_exact_duplicates(db: Database) -> list[dict[str, Any]]:
-    """Verify duplicate candidates using full SHA-256 and return confirmed duplicate groups."""
-    candidate_groups = db.get_duplicate_candidates()
+DUPLICATE_GROUP_LIMIT = 100
+
+
+def _verified_hash(item: dict[str, Any]) -> str:
+    # A same-size edit in the middle can preserve both mtime and quick_hash.
+    # A cached SHA-256 therefore cannot prove equality at checkup time.
+    try:
+        path = Path(item["path"]).resolve(strict=True)
+        path.relative_to(Path(item["mount_path"]).resolve(strict=True))
+        before = path.stat()
+        if not path.is_file() or before.st_size != item["size"] or before.st_mtime != item["mtime"]:
+            return ""
+        digest = compute_full_hash(path)
+        after = path.stat()
+        if (not os.path.samestat(before, after) or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns or before.st_ctime_ns != after.st_ctime_ns):
+            return ""
+        return digest
+    except (OSError, RuntimeError, ValueError):
+        return ""
+
+
+def resolve_exact_duplicates(
+    db: Database, *, full: bool = False, coverage: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Verify candidates freshly; never report an unreadable file as a match."""
+    candidates = db.get_duplicate_candidates(limit=-1 if full else DUPLICATE_GROUP_LIMIT + 1)
+    truncated = not full and len(candidates) > DUPLICATE_GROUP_LIMIT
+    if truncated:
+        candidates.pop()
+    skipped = db.count_unfingerprinted_files()
     confirmed: list[dict[str, Any]] = []
-    for group in candidate_groups:
+    for group in candidates:
         by_full_hash: dict[str, list[dict[str, Any]]] = {}
         for item in group:
-            p = Path(item["path"])
-            if not p.exists():
-                continue
-            fhash = item.get("full_hash") or ""
+            fhash = _verified_hash(item)
             if not fhash:
-                fhash = compute_full_hash(p)
-                if fhash:
-                    db.update_full_hash(item["id"], fhash)
-                    item["full_hash"] = fhash
-            if fhash:
-                by_full_hash.setdefault(fhash, []).append(item)
+                skipped += 1
+                continue
+            item["full_hash"] = fhash
+            by_full_hash.setdefault(fhash, []).append(item)
 
         for fhash, dup_items in by_full_hash.items():
             if len(dup_items) > 1:
@@ -313,4 +369,6 @@ def resolve_exact_duplicates(db: Database) -> list[dict[str, Any]]:
                     }
                 )
     confirmed.sort(key=lambda x: x["wasted_size"], reverse=True)
+    if coverage is not None:
+        coverage.update(checked_groups=len(candidates), truncated=truncated, skipped_files=skipped)
     return confirmed

@@ -1,0 +1,342 @@
+/* Both views adapt to the available pane, including a pinned details drawer. */
+.browser {
+  container: file-pane / inline-size;
+  min-width: 0;
+  --file-radius: var(--radius-panel, 12px);
+  --file-focus: var(--focus-ring, var(--accent));
+  --file-hover: color-mix(in srgb, var(--bg-hover) 48%, var(--bg-surface));
+}
+
+.select {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink-primary);
+}
+
+.identity, .description {
+  display: block;
+  min-width: 0;
+  flex: 1;
+}
+
+.name {
+  display: flex;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 550;
+}
+
+.name > span, .path, .tag > span, .project, .sheet > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name > span:last-child:not(:first-child) {
+  flex: none;
+  max-width: 45%;
+}
+
+.path {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-secondary);
+}
+
+.stats, .tags, .tag, .foot {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag { gap: 4px; }
+.tag i {
+  flex: none;
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
+}
+.tags { gap: 9px; }
+.project { color: var(--forest); font-size: 11.5px; line-height: 18px; }
+
+/* The paper and folder shapes use the same silhouette at both sizes. */
+.sheet, .folder {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 54px;
+  color: var(--file-tone);
+}
+.folder { width: 63px; }
+.sheet > svg:first-child, .folder > svg:first-child {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 2px 2px rgb(0 0 0 / 5%));
+}
+.symbol, .folder > svg:last-child {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  width: 38%;
+  height: auto;
+  stroke-width: 1.7;
+}
+.folder > svg:last-child { top: 62%; color: var(--bg-elevated); width: 30%; }
+.sheet > span {
+  position: absolute;
+  bottom: 9%;
+  left: 6%;
+  width: 88%;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: .055em;
+}
+
+.photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Actions are siblings of the primary target, never nested buttons. */
+.actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1px;
+  pointer-events: none;
+}
+.actions button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-control, 8px);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  opacity: 0;
+}
+.actions button[aria-pressed="true"] {
+  color: var(--amber);
+  opacity: 1;
+  pointer-events: auto;
+}
+:is(.card, .row):is(:hover, :focus-within, [data-selected="true"]) .actions button {
+  opacity: 1;
+  pointer-events: auto;
+}
+.actions button:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+.actions button[aria-pressed]:hover { color: var(--amber); }
+.actions button:focus-visible {
+  outline: 2px solid var(--file-focus);
+  outline-offset: -2px;
+}
+
+/* Thumb gallery */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr));
+  gap: 14px;
+}
+
+.card {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--file-radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card);
+}
+.card[data-selected="true"] {
+  background: var(--bg-active);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.card .select {
+  flex-direction: column;
+  border-radius: inherit;
+  scroll-margin-block: 12px;
+}
+.card .select:focus-visible {
+  outline: 2px solid var(--file-focus);
+  outline-offset: 3px;
+}
+.stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  width: 100%;
+  height: clamp(104px, 11cqi, 132px);
+  border-radius: var(--file-radius) var(--file-radius) 0 0;
+  background: color-mix(in srgb, var(--bg-canvas) 86%, var(--border-subtle));
+}
+.stage .project { max-width: 92%; margin-top: 4px; }
+.caption {
+  display: block;
+  width: 100%;
+  padding: 10px 13px 11px;
+}
+.foot { justify-content: space-between; margin-top: 8px; }
+.foot .tags { gap: 3px; font-size: 11px; }
+.foot .tag > span { display: none; }
+.foot .stats { flex: none; }
+.card .actions {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  left: 7px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.card .actions button[aria-pressed] {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.card .actions button {
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
+}
+.card .actions button:hover { color: var(--accent); background: var(--bg-surface); }
+
+/* List: keep names and actions usable, shedding optional columns first. */
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: var(--file-radius);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 10px 8px;
+  font-size: 12px;
+  font-weight: 550;
+  background: var(--file-hover);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.table th:first-child { border-top-left-radius: var(--file-radius); padding-left: 16px; }
+.table th:last-child { border-top-right-radius: var(--file-radius); padding-right: 17px; }
+.row {
+  position: relative;
+  scroll-margin-block: 48px 8px;
+}
+.row td { padding: 0 8px; }
+.row td:first-child { padding: 0; }
+.row + .row td { border-top: 1px solid var(--border-subtle); }
+.row:last-child { border-radius: 0 0 var(--file-radius) var(--file-radius); }
+.row:hover { background: var(--file-hover); }
+.row[data-selected="true"] {
+  background: var(--bg-active);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.row .select {
+  padding: 9px 8px 9px 15px;
+  align-items: center;
+  gap: 12px;
+  scroll-margin-block: 48px 8px;
+}
+/* Stretch the name button across the row, with its own actions on top. */
+.row .select::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.row .select:focus-visible { outline: none; }
+.row .select:focus-visible::after {
+  outline: 2px solid var(--file-focus);
+  outline-offset: -2px;
+}
+.mini {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+}
+.mini .sheet { width: 26px; }
+.mini .symbol { width: 52%; top: 59%; }
+.mini .folder { width: 34px; }
+.mini .photo { border-radius: 6px; }
+.row .project { max-width: 40%; }
+.category { width: 104px; }
+.labels { width: 18%; }
+.date, .size, .tools { text-align: right; }
+.date { width: 105px; }
+.size { width: 89px; }
+.tools { width: 144px; }
+.row .stats { display: none; }
+
+@container file-pane (max-width: 980px) {
+  .category { display: none; }
+}
+@container file-pane (max-width: 860px) {
+  .labels { display: none; }
+}
+@container file-pane (max-width: 680px) {
+  .date { display: none; }
+  .row .project { display: none; }
+}
+@container file-pane (max-width: 530px) {
+  .size { display: none; }
+  .row .stats { display: flex; }
+  .row .select { padding-left: 10px; gap: 8px; }
+  .grid { gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 159px), 1fr)); }
+  .caption { padding-inline: 10px; }
+  .foot .tags { gap: 2px; font-size: 10.5px; }
+  .foot .tag i { width: 6px; height: 6px; }
+  .foot .stats { gap: 4px; font-size: 11.5px; }
+}
+@container file-pane (max-width: 425px) {
+  .tools { width: 90px; }
+  .row .actions { display: grid; grid-template-columns: 1fr 1fr; justify-items: center; }
+}
+@media (hover: none), (pointer: coarse) {
+  .actions button { opacity: 1; pointer-events: auto; width: 35px; height: 35px; }
+  .tools { width: 162px; }
+  .stage { min-height: 114px; }
+  @container file-pane (max-width: 460px) {
+    .tools { width: 92px; }
+    .row .actions { display: grid; grid-template-columns: 1fr 1fr; justify-items: center; }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .actions button, .row, .card {
+    transition: background-color 120ms, color 120ms, border-color 120ms, opacity 120ms, box-shadow 120ms;
+  }
+}

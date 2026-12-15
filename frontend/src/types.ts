@@ -14,10 +14,25 @@ export interface MountItem {
   fold_projects: boolean
   ignore_patterns: string[]
   last_scanned_at: number | null
+  last_scan_attempt_at: number | null
+  scan_error: string
+  scan_error_count: number
   file_count: number
   project_count: number
   total_size: number
   created_at: number
+}
+
+export interface ScanResult {
+  mount_id: number
+  scanned_files: number
+  folded_projects: number
+  removed_entries: number
+  total_size: number
+  duration_ms: number
+  partial?: boolean
+  error_count?: number
+  error?: string
 }
 
 export interface EntryItem {
@@ -89,6 +104,7 @@ export interface WatcherStatus {
   pending_syncs: number
   events_handled: number
   last_event_at: number | null
+  errors?: Record<string, string>
 }
 
 export interface ActivityLog {
@@ -127,6 +143,7 @@ export interface DuplicateGroup {
 }
 
 export interface HealthCheckupData {
+  duplicate_check: { checked_groups: number; truncated: boolean; skipped_files: number }
   duplicate_groups: DuplicateGroup[]
   duplicate_group_count: number
   total_wasted_size: number

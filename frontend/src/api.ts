@@ -4,6 +4,7 @@ import type {
   HealthCheckupData,
   MountItem,
   OverviewData,
+  ScanResult,
   SmartCollection,
   SmartCollectionRules,
   TagItem,
@@ -28,9 +29,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getOverview: () => request<OverviewData>('/api/overview'),
+  getOverview: (signal?: AbortSignal) => request<OverviewData>('/api/overview', { signal }),
 
-  listEntries: (params: Record<string, string | number | boolean | undefined | null>) => {
+  listEntries: (
+    params: Record<string, string | number | boolean | undefined | null>,
+    signal?: AbortSignal,
+  ) => {
     const qs = new URLSearchParams()
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== '') {
@@ -39,11 +43,13 @@ export const api = {
     })
     return request<{ items: EntryItem[]; total: number; limit: number; offset: number }>(
       `/api/entries?${qs.toString()}`,
+      { signal },
     )
   },
 
   getEntry: (id: number) => request<EntryItem>(`/api/entries/${id}`),
-  getEntryPreview: (id: number) => request<EntryPreview>(`/api/entries/${id}/preview`),
+  getEntryPreview: (id: number, signal?: AbortSignal) =>
+    request<EntryPreview>(`/api/entries/${id}/preview`, { signal }),
 
   updateEntry: (id: number, body: { starred?: boolean; note?: string }) =>
     request<EntryItem>(`/api/entries/${id}`, {
@@ -63,7 +69,7 @@ export const api = {
     fold_projects?: boolean
     ignore_patterns?: string[]
   }) =>
-    request<{ mount: MountItem; scan: unknown }>('/api/mounts', {
+    request<{ mount: MountItem; scan: ScanResult | null }>('/api/mounts', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -80,16 +86,9 @@ export const api = {
   deleteMount: (id: number) => request<{ ok: boolean }>(`/api/mounts/${id}`, { method: 'DELETE' }),
 
   scanMount: (id: number) =>
-    request<{
-      mount_id: number
-      scanned_files: number
-      folded_projects: number
-      removed_entries: number
-      total_size: number
-      duration_ms: number
-    }>(`/api/mounts/${id}/scan`, { method: 'POST' }),
+    request<ScanResult>(`/api/mounts/${id}/scan`, { method: 'POST' }),
 
-  scanAll: () => request<{ results: unknown[] }>('/api/scan-all', { method: 'POST' }),
+  scanAll: () => request<{ results: (ScanResult | { mount_id: number; error: string })[] }>('/api/scan-all', { method: 'POST' }),
 
   createTag: (name: string, color: string) =>
     request<TagItem>('/api/tags', { method: 'POST', body: JSON.stringify({ name, color }) }),
@@ -121,7 +120,8 @@ export const api = {
   deleteCollection: (id: number) =>
     request<{ ok: boolean }>(`/api/collections/${id}`, { method: 'DELETE' }),
 
-  getHealthCheckup: () => request<HealthCheckupData>('/api/health-checkup'),
+  getHealthCheckup: (full = false, signal?: AbortSignal) =>
+    request<HealthCheckupData>(full ? '/api/health-checkup?full=true' : '/api/health-checkup', { signal }),
 
   getQuickDirs: () => request<{ label: string; path: string }[]>('/api/system/quick-dirs'),
 
@@ -161,10 +161,21 @@ export const api = {
     collection_id?: number | null
     category?: string | null
     mount_id?: number | null
+    q?: string
+    tag_id?: number | null
+    starred?: boolean | null
+    preview?: boolean
+    preview_token?: string
     clean_previous?: boolean
   }) =>
     request<{
       target_dir: string
+      matched: number
+      planned: number
+      preserved: number
+      to_clean: number
+      preview: boolean
+      preview_token: string
       hardlinks_created: number
       shortcuts_created: number
       cleaned_previous: number
