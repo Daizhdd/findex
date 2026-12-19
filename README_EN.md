@@ -56,6 +56,10 @@ Use the grid for thumbnails or the list to compare sizes and modification dates.
 
 Project folding shows subfolders containing markers such as `.git`, `package.json`, or `pyproject.toml` as single items. Turn folding off when mounting the folder to index individual files inside projects.
 
+**Advanced filters** — Select **筛选** in the search box. For example, enter `xlsx, csv` and choose the last seven days and untagged files to find spreadsheets that still need organizing. Size and note filters are also available. A file can match any listed extension and must meet all other conditions. Both dates are inclusive in local time. Manual and automatic tags both count.
+
+Filters combine with keywords, pasted paths, and the current sidebar scope. They persist across folders until you clear them or reload the page. Removing filters keeps the search text. Toolbar mirror exports include matches on every page. Batch exports include only selected items.
+
 ### 2. Spacebar QuickLook Preview (with Static HTML Preview)
 Press **`Space`** on any item to launch a full-size preview overlay and flip through images, audio, video, PDFs, code, or project trees using **`← / →`**. HTML opens as source code. The optional isolated static view displays up to 64 KiB without scripts or external resources.
 

@@ -512,6 +512,13 @@ def export_mirror(
     q: str = "",
     tag_id: int | None = None,
     starred: bool | None = None,
+    exts: str | None = None,
+    min_size: int | None = None,
+    max_size: int | None = None,
+    modified_after: int | None = None,
+    modified_before: int | None = None,
+    has_note: bool | None = None,
+    has_tags: bool | None = None,
     entry_ids: list[int] | None = None,
     clean_previous: bool = True,
     preview: bool = False,
@@ -541,6 +548,8 @@ def export_mirror(
                 rules = col["rules"]
             entries, total = db.query_entries(
                 q=q, tag_id=tag_id, starred=starred, category=category, mount_id=mount_id,
+                exts=exts, min_size=min_size, max_size=max_size, has_note=has_note, has_tags=has_tags,
+                modified_after=modified_after, modified_before=modified_before,
                 rules=rules, limit=MIRROR_LIMIT, offset=0,
             )
             if total > MIRROR_LIMIT:

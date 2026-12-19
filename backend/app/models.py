@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class MountCreate(BaseModel):
@@ -32,7 +34,36 @@ class EntryTagsUpdate(BaseModel):
     tag_ids: list[int] = Field(default_factory=list)
 
 
-class EntrySearch(BaseModel):
+class EntryFilters(BaseModel):
+    exts: str | None = Field(default=None, max_length=1100)
+    min_size: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    max_size: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    modified_after: int | None = Field(default=None, ge=-8640000000000, le=8640000000000)
+    modified_before: int | None = Field(default=None, ge=-8640000000000, le=8640000000000)
+    has_note: bool | None = None
+    has_tags: bool | None = None
+
+    @field_validator("exts")
+    @classmethod
+    def normalize_extensions(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = [part.strip().removeprefix(".").lower() for part in value.split(",")]
+        if len(parts) > 32 or any(not re.fullmatch(r'[^.\s,，/\\:*?"<>|\x00-\x1f\x7f]{1,32}', part) for part in parts):
+            raise ValueError("请输入最多 32 个有效扩展名，每个不超过 32 个字符")
+        return ",".join(dict.fromkeys(parts))
+
+    @model_validator(mode="after")
+    def check_ranges(self) -> EntryFilters:
+        if self.min_size is not None and self.max_size is not None and self.min_size > self.max_size:
+            raise ValueError("文件大小下限不能超过上限")
+        if (self.modified_after is not None and self.modified_before is not None
+                and self.modified_after >= self.modified_before):
+            raise ValueError("修改时间范围无效")
+        return self
+
+
+class EntrySearch(EntryFilters):
     q: str = ""
     category: str | None = None
     mount_id: int | None = None
@@ -89,7 +120,7 @@ class SmartCollectionUpdate(BaseModel):
     rules: SmartCollectionRules | None = None
 
 
-class MirrorExportRequest(BaseModel, extra="forbid"):
+class MirrorExportRequest(EntryFilters, extra="forbid"):
     target_dir: str = Field(..., min_length=1)
     mode: Literal["shortcut", "hardlink"] = "shortcut"
     group_by: Literal["category", "flat", "tag"] = "category"

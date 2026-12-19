@@ -51,6 +51,27 @@ def test_filtered_preview_and_confirmation(workspace):
     assert not (root / "other.txt").exists()
 
 
+def test_advanced_filter_preview_tracks_notes_and_selection(workspace):
+    client, source, root = workspace
+    entries = client.get("/api/entries").json()["items"]
+    by_path = {Path(e["path"]): e["id"] for e in entries}
+    a = by_path[source / "a" / "report.txt"]
+    b = by_path[source / "b" / "report.txt"]
+    client.patch(f"/api/entries/{a}", json={"note": "核对"})
+    body = {"target_dir": str(root), "mode": "hardlink", "group_by": "flat",
+            "exts": "TXT", "max_size": 1, "has_note": True, "has_tags": False}
+    preview = client.post(URL, json={**body, "preview": True}).json()
+    assert preview["matched"] == 1 and not root.exists()
+    client.patch(f"/api/entries/{b}", json={"note": "新增"})
+    assert client.post(URL, json={**body, "preview_token": preview["preview_token"]}).status_code == 400
+    assert not root.exists()
+    body["entry_ids"] = [by_path[source / "other.txt"]]
+    selected = client.post(URL, json={**body, "preview": True}).json()
+    result = client.post(URL, json={**body, "preview_token": selected["preview_token"]}).json()
+    assert result["total_exported"] == 1
+    assert (root / "other.txt").samefile(source / "other.txt")
+
+
 def test_shortcut_batch_collision_and_user_files(workspace):
     client, source, root = workspace
     root.mkdir()

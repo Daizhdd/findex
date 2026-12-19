@@ -1,0 +1,265 @@
+/* EntryFilters dialog controls & active filter summary bar */
+
+.ef-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px;
+  min-width: 0;
+}
+
+.ef-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ef-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.ef-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.ef-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.ef-sublabel {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.ef-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ef-size-group {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ef-size-group .fx-field {
+  min-height: 36px;
+}
+
+.ef-size-amount {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ef-size-unit {
+  flex: none;
+  width: 72px;
+  padding-inline: 8px;
+}
+
+.ef-date-input {
+  width: 100%;
+  min-height: 36px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-field.ef-field-invalid {
+  border-color: var(--crimson);
+}
+
+.ef-inline-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--crimson);
+}
+
+.ef-presets {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ef-preset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  line-height: 1.3;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ef-preset:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.ef-preset[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ef-preset-clear {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  padding-inline: 6px;
+}
+
+.ef-preset-clear:hover {
+  border-color: transparent;
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+/* Active filters summary bar below TopBar */
+
+.ef-active-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px var(--gutter) 2px;
+}
+
+.ef-active-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 2px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.ef-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 4px 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: var(--shadow-card);
+  font-variant-numeric: tabular-nums;
+}
+
+.ef-chip-prefix {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.ef-chip-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.ef-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ef-chip-remove:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.ef-clear-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ef-clear-all:hover {
+  background: var(--accent-soft);
+}
+
+@media (max-width: 520px) {
+  .ef-form-body {
+    padding: 12px 14px;
+    gap: 12px;
+  }
+
+  .ef-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .ef-active-bar {
+    padding: 8px var(--gutter) 2px;
+  }
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  .ef-preset {
+    min-height: 30px;
+    padding-inline: 11px;
+  }
+
+  .ef-size-group .fx-field,
+  .ef-date-input {
+    min-height: 38px;
+  }
+
+  .ef-chip {
+    min-height: 30px;
+    padding-left: 10px;
+  }
+
+  .ef-chip-remove {
+    width: 26px;
+    height: 26px;
+  }
+
+  .ef-clear-all {
+    min-height: 30px;
+    padding-inline: 10px;
+  }
+}

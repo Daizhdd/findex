@@ -3,12 +3,27 @@ import type {
   EntryPreview,
   HealthCheckupData,
   MountItem,
+  NavSection,
   OverviewData,
   ScanResult,
   SmartCollection,
   SmartCollectionRules,
   TagItem,
 } from './types'
+import type { EntryFilters } from './components/entryFiltersModel'
+
+// The list and full-scope mirror must always use the same search constraints.
+export function entryScope(nav: NavSection, search: string, filters: EntryFilters) {
+  return {
+    ...filters,
+    q: search.trim(),
+    category: nav.type === 'category' ? nav.category : undefined,
+    collection_id: nav.type === 'collection' ? nav.collectionId : undefined,
+    tag_id: nav.type === 'tag' ? nav.tagId : undefined,
+    mount_id: nav.type === 'mount' ? nav.mountId : undefined,
+    starred: nav.type === 'starred' ? true : undefined,
+  }
+}
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -184,16 +199,10 @@ export const api = {
       body: JSON.stringify({ entry_id }),
     }),
 
-  exportMirror: (body: {
+  exportMirror: (body: Partial<ReturnType<typeof entryScope>> & {
     target_dir: string
     mode: 'shortcut' | 'hardlink'
     group_by: 'category' | 'flat' | 'tag'
-    collection_id?: number | null
-    category?: string | null
-    mount_id?: number | null
-    q?: string
-    tag_id?: number | null
-    starred?: boolean | null
     entry_ids?: number[] | null
     preview?: boolean
     preview_token?: string
