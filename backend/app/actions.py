@@ -105,6 +105,7 @@ try {
             encoding="utf-8",
             env=env,
             timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if res.returncode != 0:
             raise RuntimeError(res.stderr.strip() or "无法打开系统文件夹选择窗口")
@@ -275,6 +276,7 @@ def _create_windows_shortcuts(pairs: list[tuple[str, str]]) -> int:
             text=True,
             env=env,
             timeout=60,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if res.returncode != 0:
             raise RuntimeError(res.stderr.strip() or "Failed to create shortcuts")

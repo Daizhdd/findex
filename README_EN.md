@@ -115,6 +115,16 @@ To index your first folder, choose **挂载目录** (Mount folder) → **浏览�
 
 Unmounting keeps the original files but clears the folder’s index, stars, tag assignments, and notes, including those for temporarily unavailable files.
 
+### Standalone Windows Desktop EXE (Portable Single File)
+
+Download the portable `Findex.exe` from [GitHub Releases](https://github.com/Daizhdd/findex/releases), or build it locally on Windows:
+
+```powershell
+.\packaging\build_exe.ps1
+```
+
+The standalone executable is written to `dist\Findex.exe`. Double-clicking launches a native desktop window powered by the system Edge WebView2 runtime with no console window, and closing the window cleanly stops the local index server and file watcher. Portable data (SQLite index, thumbnails, and UI preferences) is stored in a sibling `data\` folder next to `Findex.exe`. If port `8765` is busy, it automatically binds an ephemeral loopback port.
+
 ### Development Mode
 
 ```bash

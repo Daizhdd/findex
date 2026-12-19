@@ -20,6 +20,14 @@ frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
 
+# Desktop packaging outputs
+dist/
+build/
+packaging/build/
+packaging/dist/
+packaging/findex.ico
+*.spec
+
 # OS & Editors
 .DS_Store
 Thumbs.db

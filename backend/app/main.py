@@ -23,7 +23,7 @@ from .actions import (
     pick_directory,
     reveal_in_explorer,
 )
-from .config import BASE_DIR, CATEGORY_META, TEXT_PREVIEW_EXTS, THUMB_DIR
+from .config import BASE_DIR, CATEGORY_META, FRONTEND_DIST_DIR, IS_FROZEN, TEXT_PREVIEW_EXTS, THUMB_DIR
 from .db import Database
 from .local_access import LocalAccessMiddleware
 from .models import (
@@ -476,7 +476,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             raise HTTPException(status_code=500, detail=f"镜像导出失败：{exc}") from exc
 
     # ---------- Serve Built Frontend (Production Single-Process Mode) ----------
-    dist_dir = BASE_DIR.parent / "frontend" / "dist"
+    dist_dir = FRONTEND_DIST_DIR if IS_FROZEN else BASE_DIR.parent / "frontend" / "dist"
     if dist_dir.exists() and (dist_dir / "index.html").exists():
         assets_dir = dist_dir / "assets"
         if assets_dir.exists():
