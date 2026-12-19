@@ -63,7 +63,9 @@ Press **`Space`** on any item to launch a full-size preview overlay and flip thr
   <img src="./docs/screenshots/quicklook-preview.png" alt="Spacebar QuickLook Preview" width="94%" />
 </div>
 
-**Office QuickLook** extracts Word text and tables (.docx), Excel sheets (.xlsx), and slide text (.pptx). Switch sheets or slides and copy the current excerpt. It shows raw values and cached formula results, so dates may appear as serial numbers. It does not run macros, calculate formulas, or reproduce images and page layout.
+**Office QuickLook** extracts Word text and tables (.docx), Excel sheets (.xlsx), and slide text (.pptx). Switch sheets or slides and copy the current excerpt. It does not run macros, calculate formulas, or reproduce images and page layout.
+
+Excel previews offer a formatted/raw toggle for common dates, times, percentages, decimals, thousands separators and zero padding. Dates use year-month-day order. Complex formats fall back to raw values. Formulas show cached results only. Find and copy use the selected view, and search results show the cell address.
 
 Previews are limited to 64 MiB files, 4 MiB per XML part, 10 MiB total XML, and about 65,536 characters. The viewer displays up to 10 visible sheets with up to 60 nonempty visible rows and the first 16 columns per sheet, or up to 30 visible slides.
 
@@ -72,7 +74,7 @@ Press `Ctrl / Cmd + F` in Office QuickLook to search the extracted text across s
 ### 3. Read-Only Health Checkup Center
 Head/tail fingerprinting narrows duplicate candidates before full **SHA-256** verification. The initial pass checks up to 100 groups, largest first; choose a full check to verify the rest. Unverified files are not counted as confirmed duplicates.
 
-Filter duplicate groups by name or path and sort by estimated redundant bytes, individual file size, or copy count. Copy and CSV export include all matches, even in collapsed groups. Check the full local paths before sharing. Estimated redundancy assumes one copy is kept per group. Hardlinks may reduce the actual space savings.
+Filter duplicate groups by name or path and sort by estimated redundant bytes, individual file size, or copy count. Expand a group to compare other copies alongside the matches. Copy and CSV export include every match, even in collapsed groups, and exclude the extra comparison rows. Check the full local paths before sharing. Estimated redundancy assumes one copy is kept per group. Hardlinks may reduce the actual space savings.
 
 ### 4. In-App Local Folder Browser & Lossless Mirror Export
 Choose **导出镜像** (Export mirror), then **预览导出** (Preview). Check the counts and output location before selecting **确认导出** (Confirm). Export covers **all matches** for the current filters, not just the loaded results. Choose Windows shortcuts or same-drive hardlinks. The target cannot overlap a mounted directory. Narrow the filters if more than 5,000 items match. Use a new output folder if a previous mirror lacks a local record or its manifest changed.

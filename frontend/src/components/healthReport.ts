@@ -12,10 +12,21 @@ export interface GroupMatch {
   files: EntryItem[]
 }
 
+export interface HighlightSegment {
+  text: string
+  match: boolean
+}
+
 const normalizePath = (path: string) => path.replace(/\\/g, '/').toLowerCase()
 
+export function normalizeSearchTerm(query: string): string {
+  const trimmed = query.trim()
+  const unwrapped = /^"[^"]*"$/.test(trimmed) ? trimmed.slice(1, -1).trim() : trimmed
+  return normalizePath(unwrapped)
+}
+
 export function searchGroups(groups: DuplicateGroup[], query: string, sort: string): GroupMatch[] {
-  const term = normalizePath(query.trim().replace(/^"(.+)"$/, '$1'))
+  const term = normalizeSearchTerm(query)
   const matches: GroupMatch[] = []
   for (const group of groups) {
     const files = term
@@ -27,6 +38,41 @@ export function searchGroups(groups: DuplicateGroup[], query: string, sort: stri
   return matches.sort(({ group: a }, { group: b }) => b[key] - a[key] || b.wasted_size - a.wasted_size)
 }
 
+export function getOtherGroupFiles(match: GroupMatch): EntryItem[] {
+  if (match.files.length >= match.group.items.length) return []
+  const matchedIds = new Set(match.files.map(item => item.id))
+  return match.group.items.filter(item => !matchedIds.has(item.id))
+}
+
+export function splitPathHighlight(text: string, term: string): HighlightSegment[] {
+  if (!term || !text) return [{ text, match: false }]
+  const normalized = normalizePath(text)
+  if (normalized.length !== text.length) return [{ text, match: false }]
+
+  const segments: HighlightSegment[] = []
+  let cursor = 0
+  let index = normalized.indexOf(term, cursor)
+  if (index === -1) return [{ text, match: false }]
+
+  while (index !== -1) {
+    if (index > cursor) {
+      segments.push({ text: text.slice(cursor, index), match: false })
+    }
+    const end = index + term.length
+    segments.push({ text: text.slice(index, end), match: true })
+    cursor = end
+    index = normalized.indexOf(term, cursor)
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), match: false })
+  }
+  return segments
+}
+
+export function formatMatchedPaths(matches: GroupMatch[]): string {
+  return matches.flatMap(match => match.files.map(item => `"${item.path}"`)).join('\r\n')
+}
+
 // A quoted field alone does not prevent spreadsheet apps from evaluating it.
 function csvField(value: string | number) {
   const raw = String(value)
@@ -34,7 +80,7 @@ function csvField(value: string | number) {
   return '"' + (guard ? "'" : '') + raw.replace(/"/g, '""') + '"'
 }
 
-export function downloadReport(matches: GroupMatch[], scope: ReportScope) {
+export function buildReportCsv(matches: GroupMatch[], scope: ReportScope): string {
   const { coverage, stale, completedAt } = scope
   const status = [
     coverage.truncated ? '部分候选' : '全部候选',
@@ -52,7 +98,13 @@ export function downloadReport(matches: GroupMatch[], scope: ReportScope) {
       ].map(csvField).join(','))
     })
   })
-  const blob = new Blob(['\uFEFF', rows.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  return rows.join('\r\n')
+}
+
+export function downloadReport(matches: GroupMatch[], scope: ReportScope) {
+  const date = formatDateTime(scope.completedAt)
+  const csv = buildReportCsv(matches, scope)
+  const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
