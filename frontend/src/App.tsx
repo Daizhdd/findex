@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Star } from 'lucide-react'
-import { api } from './api'
+import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Star, Undo2, X } from 'lucide-react'
+import { api, type BatchReceipt } from './api'
 import { useEntries } from './useEntries'
 import { useMultiSelect } from './hooks/useMultiSelect'
 import { BatchActionBar, type BatchTagMode } from './components/BatchActionBar'
@@ -81,6 +81,8 @@ export default function App() {
   const [scanningMountId, setScanningMountId] = useState<number | null>(null)
   const [isScanningAll, setIsScanningAll] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [undo, setUndo] = useState<{ token: string; message: string; expires: number } | null>(null)
+  const [undoing, setUndoing] = useState(false)
 
   useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -260,6 +262,17 @@ export default function App() {
     }
   }
 
+  const copyPaths = useCallback(async () => {
+    const paths = entries.filter((entry) => multiSelect.selectedIds.has(entry.id))
+    if (!paths.length) return
+    try {
+      await navigator.clipboard.writeText(paths.map((entry) => `"${entry.path}"`).join('\r\n'))
+      notify(`已复制 ${paths.length} 条完整路径`)
+    } catch {
+      notify('无法复制路径，请检查浏览器的剪贴板权限')
+    }
+  }, [entries, multiSelect.selectedIds, notify])
+
   const handleItemClick = useCallback(
     (entry: EntryItem, e: MouseEvent) => {
       if (multiSelect.handleItemClick(entry.id, e)) return
@@ -269,37 +282,58 @@ export default function App() {
     [multiSelect],
   )
 
+  const showReceipt = useCallback((label: string, count: number, result: BatchReceipt) => {
+    const skipped = count - result.updated
+    const message = `${label} · ${result.changed} 项已更改${skipped ? `，跳过 ${skipped} 项` : ''}`
+    if (!result.undo_token) {
+      setUndo(null)
+      notify(message)
+      return
+    }
+    setUndo({ token: result.undo_token, message, expires: Date.now() + result.undo_seconds * 1000 })
+  }, [notify])
+
+  useEffect(() => {
+    if (!undo) return
+    const timer = window.setTimeout(() => setUndo(null), Math.max(0, undo.expires - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [undo])
+
+  const undoBatch = useCallback(async () => {
+    if (!undo || undoing) return
+    setUndoing(true)
+    try {
+      const { restored, skipped } = await api.undoBatch(undo.token)
+      notify(`已恢复 ${restored} 项${skipped ? `，跳过 ${skipped} 项已变更或失联的记录` : ''}`)
+      await refreshAll()
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '撤销失败')
+    } finally {
+      setUndo((current) => current === undo ? null : current)
+      setUndoing(false)
+    }
+  }, [undo, undoing, notify, refreshAll])
+
   const handleBatchStar = useCallback(
     async (ids: number[], starred: boolean) => {
       const idSet = new Set(ids)
       const res = await api.batchStar(ids, starred)
-      notify(starred ? `已批量星标收藏 ${res.updated} 项` : `已批量取消星标 ${res.updated} 项`)
+      showReceipt(starred ? '批量收藏' : '批量取消收藏', ids.length, res)
       setSelectedEntry((prev) => (prev && idSet.has(prev.id) ? { ...prev, starred } : prev))
       setQuickLookEntry((prev) => (prev && idSet.has(prev.id) ? { ...prev, starred } : prev))
       await refreshAll()
     },
-    [notify, refreshAll],
+    [showReceipt, refreshAll],
   )
 
   const handleBatchTags = useCallback(
     async (ids: number[], tagIds: number[], mode: BatchTagMode) => {
-      const idSet = new Set(ids)
       const res = await api.batchTags(ids, tagIds, mode)
       const label = mode === 'add' ? '批量追加标签' : mode === 'remove' ? '批量移除标签' : '批量覆盖标签'
-      notify(`${label}成功：已更新 ${res.updated} 项`)
+      showReceipt(label, ids.length, res)
       await refreshAll()
-      const currentId = selectedEntry?.id
-      if (currentId !== undefined && idSet.has(currentId)) {
-        try {
-          const fresh = await api.getEntry(currentId)
-          setSelectedEntry((prev) => (prev?.id === fresh.id ? fresh : prev))
-          setQuickLookEntry((prev) => (prev?.id === fresh.id ? fresh : prev))
-        } catch {
-          // ignore
-        }
-      }
     },
-    [notify, refreshAll, selectedEntry?.id],
+    [showReceipt, refreshAll],
   )
 
   const handleCreateTagInline = useCallback(
@@ -336,6 +370,17 @@ export default function App() {
       // Each file button and dialog handles its own keys first. Never intercept
       // spaces, arrows or IME escape from media controls and editable fields.
       if (target?.closest('dialog, [role="dialog"], input, select, textarea, video, audio') || target?.isContentEditable) return
+      if (multiSelect.isMultiSelectMode && (e.ctrlKey || e.metaKey) && !e.shiftKey &&
+          e.key.toLowerCase() === 'c' && !window.getSelection()?.toString()) {
+        e.preventDefault()
+        void copyPaths()
+        return
+      }
+      if (undo && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        void undoBatch()
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'a') {
         if (!health && entries.length > 0) {
           e.preventDefault()
@@ -367,7 +412,7 @@ export default function App() {
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [shortcutsEnabled, health, entries, selectedEntry, multiSelect, openQuickLook, stepEntry])
+  }, [shortcutsEnabled, health, entries, selectedEntry, multiSelect, openQuickLook, stepEntry, undo, undoBatch, copyPaths])
 
   const handleOpenEntry = async (entry: EntryItem) => {
     try {
@@ -489,6 +534,21 @@ export default function App() {
           busy={busy}
         />
 
+        {undo && (
+          <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--forest-soft)] px-[var(--gutter)] py-1.5 text-[12.5px] text-[var(--forest)]">
+            <span role="status" className="min-w-0 flex-1">{undo.message}</span>
+            <UndoCountdown key={undo.token} expires={undo.expires} />
+            <button type="button" onClick={undoBatch} disabled={undoing} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 font-medium hover:bg-[var(--bg-surface)]">
+              <Undo2 size={15} />{undoing ? '撤销中…' : '撤销'}
+              <kbd className="hidden text-[11px] opacity-75 sm:inline">Ctrl Z</kbd>
+            </button>
+            <button type="button" aria-label="关闭撤销提示" onClick={() => setUndo(null)}
+              className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-[var(--bg-surface)]">
+              <X size={15} />
+            </button>
+          </div>
+        )}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <main ref={listContainer} aria-label={headerMeta.title}
             className={`min-w-0 flex-1 overflow-y-auto overscroll-contain px-[var(--gutter)] py-[18px] max-sm:py-3 ${
@@ -698,6 +758,7 @@ export default function App() {
       {!health && (
         <BatchActionBar
           selectedIds={multiSelect.selectedList}
+          isBusy={undoing}
           selectedCount={multiSelect.selectedCount}
           totalVisibleCount={entries.length}
           allTags={overview?.tags || []}
@@ -705,6 +766,7 @@ export default function App() {
           someSelectedStarred={selectedEntriesSummary.someStarred}
           onSelectAll={multiSelect.selectAll}
           onInvertSelection={multiSelect.invertSelection}
+          onCopyPaths={copyPaths}
           onClearSelection={multiSelect.clearSelection}
           onBatchStar={handleBatchStar}
           onBatchTags={handleBatchTags}
@@ -730,6 +792,17 @@ export default function App() {
       )}
     </div>
   )
+}
+
+function UndoCountdown({ expires }: { expires: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return <span className="shrink-0 tabular-nums opacity-80" aria-label="撤销剩余时间">
+    {Math.max(0, Math.ceil((expires - now) / 1000))} 秒
+  </span>
 }
 
 function Loading({ label }: { label: string }) {

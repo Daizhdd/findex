@@ -125,8 +125,14 @@ export interface OverviewData {
   activities: ActivityLog[]
 }
 
+export interface OfficePage {
+  title: string
+  blocks: ({ kind: 'heading' | 'paragraph'; text: string } | { kind: 'table' | 'sheet'; rows: string[][] })[]
+}
+
 export interface EntryPreview {
-  kind: 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'project' | 'none'
+  kind: 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'office' | 'project' | 'none'
+  pages?: OfficePage[]
   url?: string
   content?: string
   truncated?: boolean

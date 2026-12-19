@@ -16,6 +16,7 @@ from app.main import create_app
 
 STAR = "/api/entries/batch/star"
 TAGS = "/api/entries/batch/tags"
+UNDO = "/api/entries/batch/undo"
 MIRROR = "/api/actions/export-mirror"
 INVOICE = "2026打车发票.txt"
 REPORT = "2026汇总.txt"
@@ -119,6 +120,80 @@ def test_batch_tag_modes_preserve_provenance_and_filter_unknown_ids(client, inde
     batch("remove", [UNKNOWN, y], {auto: "auto", x: "manual"}, {x: "manual"})
     batch("replace", [auto, y, UNKNOWN], {auto: "auto", y: "manual"}, {auto: "manual", y: "manual"})
     batch("replace", [], {}, {})
+
+
+def test_undo_stars_restores_only_changes_once(client, indexed):
+    _, _, entries = indexed
+    a, b = entries[INVOICE]["id"], entries[REPORT]["id"]
+    post(client, STAR, entry_ids=[a], starred=True)
+    result = post(client, STAR, entry_ids=[a, b, b, UNKNOWN], starred=True, with_undo=True)
+    assert (result["updated"], result["changed"]) == (2, 1)
+    token = result["undo_token"]
+    assert client.post(UNDO, json={"token": "wrong"}).status_code == 409
+    assert post(client, UNDO, token=token) == {"ok": True, "restored": 1, "skipped": 0}
+    visible = search(client)
+    assert visible[INVOICE]["starred"] and not visible[REPORT]["starred"]
+    assert client.post(UNDO, json={"token": token}).status_code == 409
+    unchanged = post(client, STAR, entry_ids=[a], starred=True, with_undo=True)
+    assert unchanged["changed"] == 0 and unchanged["undo_token"] is None
+
+
+@pytest.mark.parametrize("mode", ["add", "remove", "replace", "clear"])
+def test_undo_tags_preserves_sources_and_unrelated_edits(client, indexed, mode):
+    _, _, entries = indexed
+    a, b = entries[INVOICE]["id"], entries[REPORT]["id"]
+    manual = post(client, "/api/tags", name="核验")["id"]
+    post(client, TAGS, entry_ids=[b], tag_ids=[manual])
+    before = [sources(client, eid) for eid in (a, b)]
+    tags = [] if mode == "clear" else [manual]
+    result = post(client, TAGS, entry_ids=[a, b], tag_ids=tags,
+                  mode="replace" if mode == "clear" else mode, with_undo=True)
+    assert result["changed"] == (2 if mode == "clear" else 1)
+    assert client.patch(f"/api/entries/{a}", json={"starred": True}).is_success
+    assert post(client, UNDO, token=result["undo_token"])["restored"] == result["changed"]
+    assert [sources(client, eid) for eid in (a, b)] == before
+    assert search(client)[INVOICE]["starred"]
+
+
+def test_undo_skips_missing_and_subsequently_edited_entries(client, indexed):
+    source, mount_id, entries = indexed
+    a, b, c = (entries[name]["id"] for name in (INVOICE, REPORT, OTHER))
+    x, y = (post(client, "/api/tags", name=name)["id"] for name in ("甲", "乙"))
+    result = post(client, TAGS, entry_ids=[a, b, c], tag_ids=[x], with_undo=True)
+    assert client.put(f"/api/entries/{a}/tags", json={"tag_ids": [y]}).is_success
+    (source / OTHER).unlink()
+    post(client, f"/api/mounts/{mount_id}/scan")
+    preserved = sources(client, a)
+    assert post(client, UNDO, token=result["undo_token"]) == {"ok": True, "restored": 1, "skipped": 2}
+    assert sources(client, a) == preserved and sources(client, b) == {}
+
+
+def test_undo_skips_a_replacement_at_the_same_path(client, indexed):
+    source, mount_id, entries = indexed
+    eid = entries[REPORT]["id"]
+    receipt = post(client, STAR, entry_ids=[eid], starred=True, with_undo=True)
+    replacement = source / "incoming.tmp"
+    replacement.write_bytes(b"new file at an old path")
+    replacement.replace(source / REPORT)
+    post(client, f"/api/mounts/{mount_id}/scan")
+    assert search(client)[REPORT]["id"] == eid
+    assert post(client, UNDO, token=receipt["undo_token"]) == {"ok": True, "restored": 0, "skipped": 1}
+    assert search(client)[REPORT]["starred"] is True
+
+
+def test_undo_replaced_expired_and_invalid_tag_selection(client, indexed, monkeypatch):
+    _, _, entries = indexed
+    a = entries[INVOICE]["id"]
+    old = post(client, STAR, entry_ids=[a], starred=True, with_undo=True)
+    latest = post(client, TAGS, entry_ids=[a], tag_ids=[], mode="replace", with_undo=True)
+    assert client.post(UNDO, json={"token": old["undo_token"]}).status_code == 409
+    tag = post(client, "/api/tags", name="核验")["id"]
+    invalid = dict(entry_ids=[a], tag_ids=[tag, UNKNOWN], mode="replace", with_undo=True)
+    assert client.post(TAGS, json=invalid).status_code == 400
+    assert sources(client, a) == {}
+    monkeypatch.setattr(client.app.state.db._batch_undo, "expires", 0)
+    assert client.post(UNDO, json={"token": latest["undo_token"]}).status_code == 409
+    assert sources(client, a) == {}
 
 
 def test_put_entry_tags_keeps_retained_auto_tag(client, indexed):

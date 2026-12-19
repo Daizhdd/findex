@@ -63,8 +63,16 @@ Press **`Space`** on any item to launch a full-size preview overlay and flip thr
   <img src="./docs/screenshots/quicklook-preview.png" alt="Spacebar QuickLook Preview" width="94%" />
 </div>
 
+**Office QuickLook** extracts Word text and tables (.docx), Excel sheets (.xlsx), and slide text (.pptx). Switch sheets or slides and copy the current excerpt. It shows raw values and cached formula results, so dates may appear as serial numbers. It does not run macros, calculate formulas, or reproduce images and page layout.
+
+Previews are limited to 64 MiB files, 4 MiB per XML part, 10 MiB total XML, and about 65,536 characters. The viewer displays up to 10 visible sheets with up to 60 nonempty visible rows and the first 16 columns per sheet, or up to 30 visible slides.
+
+Press `Ctrl / Cmd + F` in Office QuickLook to search the extracted text across sheets and slides. Use `Enter` and `Shift + Enter` to move between matches. Press `Esc` in the search bar to stay on the current page.
+
 ### 3. Read-Only Health Checkup Center
 Head/tail fingerprinting narrows duplicate candidates before full **SHA-256** verification. The initial pass checks up to 100 groups, largest first; choose a full check to verify the rest. Unverified files are not counted as confirmed duplicates.
+
+Filter duplicate groups by name or path and sort by estimated redundant bytes, individual file size, or copy count. Copy and CSV export include all matches, even in collapsed groups. Check the full local paths before sharing. Estimated redundancy assumes one copy is kept per group. Hardlinks may reduce the actual space savings.
 
 ### 4. In-App Local Folder Browser & Lossless Mirror Export
 Choose **导出镜像** (Export mirror), then **预览导出** (Preview). Check the counts and output location before selecting **确认导出** (Confirm). Export covers **all matches** for the current filters, not just the loaded results. Choose Windows shortcuts or same-drive hardlinks. The target cannot overlap a mounted directory. Narrow the filters if more than 5,000 items match. Use a new output folder if a previous mirror lacks a local record or its manifest changed.
@@ -132,8 +140,12 @@ pytest -v
 | `Ctrl / Cmd + Click` | Toggle multi-select on an item to reveal the floating batch action bar |
 | `Shift + Click` | Select a contiguous range of loaded items |
 | `Ctrl / Cmd + A` | Select all currently loaded items |
+| `Ctrl / Cmd + C` | Copy selected paths in display order, one per line. Paste quoted paths into search to find those exact files within the current filters |
+| `Ctrl / Cmd + Z` | Undo the last batch star or tag edit within 60 seconds while the undo bar is visible. Text fields keep their own undo behavior |
 | `Space` or double-click a file | Open QuickLook. Use `←` / `→` to move between loaded files |
 | `Esc` | Clear search/multi-selection, or close the active preview, details pane, or dialog |
+
+Batch edits accept up to 5,000 items and 200 selected tags. Replacing or clearing tags requires confirmation. Undo restores only the affected field, including each tag's original source. It skips missing entries, indexed replacements and entries whose affected field has since changed. All tabs share one undo record, which expires on the next batch edit or service restart. Mirror exports cannot be undone.
 
 ---
 

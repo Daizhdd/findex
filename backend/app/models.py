@@ -32,12 +32,31 @@ class EntryTagsUpdate(BaseModel):
     tag_ids: list[int] = Field(default_factory=list)
 
 
+class EntrySearch(BaseModel):
+    q: str = ""
+    category: str | None = None
+    mount_id: int | None = None
+    tag_id: int | None = None
+    collection_id: int | None = None
+    starred: bool | None = None
+    sort_by: Literal["mtime", "size", "name", "category"] = "mtime"
+    sort_dir: Literal["asc", "desc"] = "desc"
+    limit: int = Field(default=120, ge=1, le=500)
+    offset: int = Field(default=0, ge=0)
+
+
+class BatchUndoRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=128)
+
+
 class BatchStarRequest(BaseModel):
+    with_undo: bool = False
     entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
     starred: bool
 
 
 class BatchTagsRequest(BaseModel):
+    with_undo: bool = False
     entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
     tag_ids: list[int] = Field(default_factory=list, max_length=200)
     mode: Literal["add", "remove", "replace"] = "add"

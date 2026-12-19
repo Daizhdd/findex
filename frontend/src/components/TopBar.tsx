@@ -119,8 +119,16 @@ export function TopBar({
               autoComplete="off"
               aria-keyshortcuts="Control+K Meta+K /"
               aria-label="搜索文件名、拼音全拼/首字母、路径、备注或标签"
-              title="搜索文件名、拼音全拼/首字母、路径、备注或标签 (Ctrl+K 或 /)"
+              title="搜索文件名、拼音、路径、备注或标签，也可粘贴资源管理器复制的多条带引号路径 (Ctrl+K 或 /)"
               value={search}
+              onPaste={(e) => {
+                const raw = e.clipboardData.getData('text/plain').trim()
+                if (!raw.startsWith('"') || !/[\r\n]/.test(raw)) return
+                const input = e.currentTarget
+                e.preventDefault()
+                const pasted = raw.replace(/[\r\n]+/g, ' ')
+                onSearchChange(search.slice(0, input.selectionStart ?? 0) + pasted + search.slice(input.selectionEnd ?? search.length))
+              }}
               onChange={(e) => onSearchChange(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return

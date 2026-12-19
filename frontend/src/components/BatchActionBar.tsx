@@ -4,6 +4,7 @@ import {
   Check,
   CheckCheck,
   ChevronUp,
+  Copy,
   FolderOutput,
   Loader2,
   Plus,
@@ -28,6 +29,7 @@ export interface BatchActionBarProps {
   someSelectedStarred?: boolean
   onSelectAll: () => void
   onInvertSelection: () => void
+  onCopyPaths: () => void
   onClearSelection: () => void
   onBatchStar: (ids: number[], starred: boolean) => Promise<void> | void
   onBatchTags: (ids: number[], tagIds: number[], mode: BatchTagMode) => Promise<void> | void
@@ -59,6 +61,7 @@ export function BatchActionBar({
   someSelectedStarred = false,
   onSelectAll,
   onInvertSelection,
+  onCopyPaths,
   onClearSelection,
   onBatchStar,
   onBatchTags,
@@ -80,13 +83,18 @@ export function BatchActionBar({
   const newTagInputRef = useRef<HTMLInputElement>(null)
 
   const activeBusy = busyAction ?? localBusy
-  const disabled = isBusy || localBusy !== null || creatingTag
+  const tooMany = selectedCount > 5000
+  const disabled = tooMany || isBusy || localBusy !== null || creatingTag
 
   // 当选择清空时自动收起打标浮层
   useEffect(() => {
-    if (selectedCount === 0 && tagOpen) {
+    if (selectedCount === 0) {
       setTagOpen(false)
       setTagError('')
+      setTagMode('add')
+      setPickedTagIds((ids) => ids.size ? new Set() : ids)
+      setTagSearch('')
+      setNewTagName('')
     }
   }, [selectedCount, tagOpen])
 
@@ -127,7 +135,7 @@ export function BatchActionBar({
 
   const isAllSelected = totalVisibleCount > 0 && selectedCount >= totalVisibleCount
   const pickedCount = pickedTagIds.size
-  const canApplyTags = !disabled && (tagMode === 'replace' || pickedCount > 0)
+  const canApplyTags = !disabled && pickedCount <= 200 && (tagMode === 'replace' || pickedCount > 0)
 
   const togglePickedTag = (tagId: number) => {
     setPickedTagIds((prev) => {
@@ -179,10 +187,17 @@ export function BatchActionBar({
 
   const handleApplyTags = async () => {
     if (!canApplyTags) return
+    if (tagMode === 'replace') {
+      const action = pickedCount === 0
+        ? `清空所选 ${selectedCount} 项的全部标签`
+        : `将所选 ${selectedCount} 项的标签替换为勾选的 ${pickedCount} 个标签`
+      if (!window.confirm(`确定${action}吗？\n未勾选的原有标签将被移除。原文件不受影响。`)) return
+    }
     setLocalBusy('tags')
     setTagError('')
     try {
       await onBatchTags(selectedIds, Array.from(pickedTagIds), tagMode)
+      setTagMode('add')
       setPickedTagIds(new Set())
       setTagSearch('')
       setTagOpen(false)
@@ -219,6 +234,9 @@ export function BatchActionBar({
           boxShadow: 'var(--shadow-modal)',
         }}
       >
+        {tooMany && <p role="status" className="w-full text-center text-[12px] text-[var(--amber)]">
+          可复制全部路径。收藏、打标和镜像导出每次最多 5,000 项，请缩小选择范围。
+        </p>}
         {/* Left: Selection status & quick shortcuts */}
         <div className="flex items-center gap-1.5">
           <div
@@ -274,7 +292,7 @@ export function BatchActionBar({
         <span className="hidden sm:block w-px h-5 bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
         {/* Middle: Core batch operations */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
           {/* Batch Star */}
           <button
             type="button"
@@ -314,7 +332,7 @@ export function BatchActionBar({
           </button>
 
           {/* Batch Tagging Popover Trigger & Panel */}
-          <div ref={popoverWrapperRef} className="relative shrink-0">
+          <div ref={popoverWrapperRef} className="shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -348,7 +366,7 @@ export function BatchActionBar({
               <div
                 role="dialog"
                 aria-label="批量打标设置"
-                className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-[348px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] overflow-hidden animate-modal"
+                className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-[348px] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-100%-3rem)] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] overflow-y-auto overscroll-contain animate-modal"
                 style={{ boxShadow: 'var(--shadow-popover)' }}
               >
                 {/* Popover Header */}
@@ -550,7 +568,7 @@ export function BatchActionBar({
                 {/* Popover Footer */}
                 <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 flex items-center justify-between gap-2">
                   <span className="text-[11.5px] text-[var(--ink-muted)] font-mono-num">
-                    {pickedCount > 0 ? `已选 ${pickedCount} 个标签` : '未勾选标签'}
+                    {pickedCount > 200 ? '一次最多 200 个标签' : pickedCount > 0 ? `已选 ${pickedCount} 个标签` : '未勾选标签'}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -586,6 +604,18 @@ export function BatchActionBar({
             )}
           </div>
 
+          <button
+            type="button"
+            onClick={onCopyPaths}
+            aria-label="复制所选文件路径"
+            aria-keyshortcuts="Control+C Meta+C"
+            title="按显示顺序复制完整路径（Ctrl+C）"
+            className="inline-flex items-center gap-1.5 h-8 px-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] text-[12px] font-medium cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">复制路径</span>
+          </button>
+
           {/* Batch Mirror Export */}
           <button
             type="button"
@@ -600,7 +630,7 @@ export function BatchActionBar({
             ) : (
               <FolderOutput className="w-3.5 h-3.5" />
             )}
-            <span>镜像导出</span>
+            <span className="hidden sm:inline">镜像导出</span>
           </button>
         </div>
       </div>
