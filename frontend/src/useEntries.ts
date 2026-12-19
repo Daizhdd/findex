@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, entryScope } from './api'
 import type { EntryFilters } from './components/entryFiltersModel'
-import type { EntryItem, NavSection } from './types'
+import type { EntryItem, NavSection, SmartCollectionRules } from './types'
 
 const PAGE_SIZE = 200
 const EMPTY: EntryItem[] = []
@@ -23,11 +23,13 @@ export function useEntries(
   sortBy: string,
   sortDir: string,
   indexVersion: string | null,
+  collectionRules?: SmartCollectionRules,
 ) {
   const params = useMemo(() => ({
     ...entryScope(nav, search, filters), sort_by: sortBy, sort_dir: sortDir,
   }), [nav, search, filters, sortBy, sortDir])
-  const queryKey = JSON.stringify(params)
+  // An edit in this tab or another tab can change membership without changing the ID.
+  const queryKey = JSON.stringify([params, collectionRules])
   const enabled = nav.type !== 'health' && indexVersion !== null
   const [refreshId, setRefreshId] = useState(0)
   const revision = JSON.stringify([indexVersion, refreshId])

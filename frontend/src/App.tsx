@@ -15,7 +15,7 @@ import { MountModal } from './components/MountModal'
 import { QuickLookModal } from './components/QuickLookModal'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
-import type { EntryItem, NavSection, OverviewData } from './types'
+import type { EntryItem, NavSection, OverviewData, SmartCollection } from './types'
 import { CATEGORY_STYLE, formatBytes } from './utils'
 
 // Save cosmetic preferences only. Paths, selections and search terms stay in memory.
@@ -79,7 +79,10 @@ export default function App() {
   const [selectedEntry, setSelectedEntry] = useState<EntryItem | null>(null)
   const [quickLookEntry, setQuickLookEntry] = useState<EntryItem | null>(null)
   const [showMountModal, setShowMountModal] = useState(false)
-  const [showCollectionModal, setShowCollectionModal] = useState(false)
+  const [collectionEditor, setCollectionEditor] = useState<{
+    source?: SmartCollection
+    duplicate?: boolean
+  } | null>(null)
   const [showMirrorModal, setShowMirrorModal] = useState(false)
   const [mirrorEntryIds, setMirrorEntryIds] = useState<number[] | undefined>(undefined)
   const [scanningMountId, setScanningMountId] = useState<number | null>(null)
@@ -141,8 +144,11 @@ export default function App() {
   const indexVersion = overview
     ? JSON.stringify(overview.mounts.map((m) => [m.id, m.enabled, m.last_scan_attempt_at, m.last_scanned_at]))
     : null
+  const activeCollection = activeNav.type === 'collection'
+    ? overview?.collections.find((col) => col.id === activeNav.collectionId)
+    : undefined
   const { entries, totalEntries, listError, loadingEntries, refresh, loadMore, queryKey } =
-    useEntries(activeNav, debouncedSearch, filters, sortBy, sortDir, indexVersion)
+    useEntries(activeNav, debouncedSearch, filters, sortBy, sortDir, indexVersion, activeCollection?.rules)
   const health = activeNav.type === 'health'
 
   const orderedIds = useMemo(() => entries.map((e) => e.id), [entries])
@@ -365,7 +371,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !showFilters && !showMountModal && !showCollectionModal && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !showFilters && !showMountModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -446,9 +452,8 @@ export default function App() {
     if (activeNav.type === 'starred') title = '星标收藏'
     if (activeNav.type === 'category') title = (CATEGORY_STYLE[activeNav.category] || CATEGORY_STYLE.other).label
     if (activeNav.type === 'collection') {
-      const col = overview?.collections.find((c) => c.id === activeNav.collectionId)
-      title = col?.name || '智能合集'
-      context = col?.description || ''
+      title = activeCollection?.name || '智能合集'
+      context = activeCollection?.description || ''
     }
     if (activeNav.type === 'tag') {
       const tag = overview?.tags.find((t) => t.id === activeNav.tagId)
@@ -466,7 +471,7 @@ export default function App() {
       : searching ? '找到 ' + count
       : context ? count + ' · ' + context : count
     return { title, subtitle }
-  }, [activeNav, overview, totalEntries, searching, busy, listError])
+  }, [activeNav, activeCollection, overview, totalEntries, searching, busy, listError])
 
   const addMount = () => {
     setMobileNav(false)
@@ -494,9 +499,9 @@ export default function App() {
             if (nav.type === 'health') setSelectedEntry(null)
           }}
           onOpenMountModal={addMount}
-          onOpenCollectionModal={() => {
+          onOpenCollectionModal={(source, duplicate) => {
             setMobileNav(false)
-            setShowCollectionModal(true)
+            setCollectionEditor({ source, duplicate })
           }}
           onScanMount={handleScanMount}
           onDeleteMount={handleDeleteMount}
@@ -611,6 +616,11 @@ export default function App() {
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
                   {filtered && <button className="shell-button primary" onClick={() => setShowFilters(true)}>调整筛选</button>}
                   {debouncedSearch.trim() && <button className={filtered ? 'shell-button' : 'shell-button primary'} onClick={() => setSearch('')}>清空关键词</button>}
+                  {!searching && activeCollection && (
+                    <button className="shell-button primary" onClick={() => setCollectionEditor({ source: activeCollection })}>
+                      编辑合集规则
+                    </button>
+                  )}
                   {activeNav.type !== 'all' && (
                     <button className="shell-button border border-[var(--border-strong)]" onClick={() => setActiveNav({ type: 'all' })}>
                       {searching ? '在全部档案中搜索' : '查看全部档案'}
@@ -744,12 +754,24 @@ export default function App() {
         />
       )}
 
-      {showCollectionModal && (
+      {collectionEditor && (
         <CollectionModal
-          onClose={() => setShowCollectionModal(false)}
-          onCreated={async () => {
-            notify('新智能合集已创建')
-            await fetchOverview()
+          {...collectionEditor}
+          collections={overview?.collections ?? []}
+          tags={overview?.tags ?? []}
+          onClose={() => setCollectionEditor(null)}
+          onSaved={(saved) => {
+            const editing = saved.id === collectionEditor.source?.id
+            setCollectionEditor(null)
+            setOverview((current) => current && {
+              ...current,
+              collections: editing
+                ? current.collections.map((col) => col.id === saved.id ? saved : col)
+                : [...current.collections, saved],
+            })
+            if (!editing) setActiveNav({ type: 'collection', collectionId: saved.id })
+            notify((editing ? '已更新' : '已创建') + '「' + saved.name + '」')
+            void fetchOverview()
           }}
         />
       )}

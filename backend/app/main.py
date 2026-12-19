@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import mimetypes
 import os
+import sqlite3
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -379,8 +380,8 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             return db.create_collection(
                 body.name, body.icon, body.description, body.rules.model_dump()
             )
-        except Exception as exc:
-            raise HTTPException(status_code=409, detail=f"合集名称可能已存在：{exc}") from exc
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="已有同名合集，请换一个名称") from exc
 
     @app.post("/api/collections/preview")
     def api_preview_collection(body: SmartCollectionCreate) -> dict[str, Any]:
@@ -392,7 +393,10 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         payload = body.model_dump(exclude_none=True)
         if "rules" in payload and body.rules is not None:
             payload["rules"] = body.rules.model_dump()
-        updated = db.update_collection(collection_id, payload)
+        try:
+            updated = db.update_collection(collection_id, payload)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="已有同名合集，请换一个名称") from exc
         if not updated:
             raise HTTPException(status_code=404, detail="智能合集不存在")
         return updated

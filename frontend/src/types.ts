@@ -71,6 +71,8 @@ export interface SmartCollectionRules {
   only_projects?: boolean | null
   only_starred?: boolean | null
   tag_names?: string[]
+  has_note?: boolean | null
+  has_tags?: boolean | null
 }
 
 export interface SmartCollection {

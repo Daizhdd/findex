@@ -839,12 +839,17 @@ class Database:
                 where.append(predicate)
                 params.append(value)
 
-        if has_note is not None:
-            where.append("length(trim(e.note, ?)) > 0" if has_note else "length(trim(e.note, ?)) = 0")
+        # Current filters narrow a saved collection, even when they conflict.
+        note_states = {has_note, (rules or {}).get("has_note")} - {None}
+        tag_states = {has_tags, (rules or {}).get("has_tags")} - {None}
+        if len(note_states) > 1 or len(tag_states) > 1:
+            return [], 0
+        if note_states:
+            where.append("length(trim(e.note, ?)) > 0" if True in note_states else "length(trim(e.note, ?)) = 0")
             params.append(" \t\r\n\u3000")
-        if has_tags is not None:
+        if tag_states:
             tagged = "EXISTS (SELECT 1 FROM entry_tags et WHERE et.entry_id = e.id)"
-            where.append(tagged if has_tags else "NOT " + tagged)
+            where.append(tagged if True in tag_states else "NOT " + tagged)
 
         if rules:
             cats = rules.get("categories") or []

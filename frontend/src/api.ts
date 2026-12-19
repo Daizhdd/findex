@@ -7,7 +7,6 @@ import type {
   OverviewData,
   ScanResult,
   SmartCollection,
-  SmartCollectionRules,
   TagItem,
 } from './types'
 import type { EntryFilters } from './components/entryFiltersModel'
@@ -50,6 +49,7 @@ export interface BatchReceipt {
   undo_seconds: number
 }
 
+type CollectionInput = Pick<SmartCollection, 'name' | 'icon' | 'description' | 'rules'>
 type EntryPage = { items: EntryItem[]; total: number; limit: number; offset: number }
 
 export const api = {
@@ -140,26 +140,19 @@ export const api = {
 
   deleteTag: (id: number) => request<{ ok: boolean }>(`/api/tags/${id}`, { method: 'DELETE' }),
 
-  createCollection: (body: {
-    name: string
-    icon: string
-    description: string
-    rules: SmartCollectionRules
-  }) =>
+  createCollection: (body: CollectionInput) =>
     request<SmartCollection>('/api/collections', {
-      method: 'POST',
-      body: JSON.stringify(body),
+      method: 'POST', body: JSON.stringify(body),
     }),
 
-  previewCollection: (body: {
-    name: string
-    icon: string
-    description: string
-    rules: SmartCollectionRules
-  }) =>
+  updateCollection: (id: number, body: CollectionInput) =>
+    request<SmartCollection>(`/api/collections/${id}`, {
+      method: 'PATCH', body: JSON.stringify(body),
+    }),
+
+  previewCollection: (rules: SmartCollection['rules'], signal: AbortSignal) =>
     request<{ total: number; sample: EntryItem[] }>('/api/collections/preview', {
-      method: 'POST',
-      body: JSON.stringify(body),
+      method: 'POST', body: JSON.stringify({ name: '预览', rules }), signal,
     }),
 
   deleteCollection: (id: number) =>
