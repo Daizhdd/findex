@@ -49,6 +49,8 @@ class ScanJobManager:
         *,
         fold_projects: bool = True,
         use_drive_noise_filter: bool = True,
+        drive_sync_mode: str = "interval",
+        drive_sync_interval_minutes: int = 30,
     ) -> dict[str, Any]:
         with self._lock:
             if self._job and self._job["status"] == "running":
@@ -96,11 +98,18 @@ class ScanJobManager:
 
         created_mounts: list[dict[str, Any]] = []
         for resolved, raw in accepted_batch:
-            kind = str(raw.get("kind") or ("data_drive" if _is_drive_root(resolved) else "user_folder"))
+            is_drive = raw.get("kind") == "data_drive" or _is_drive_root(resolved)
+            kind = "data_drive" if is_drive else "user_folder"
             item_fold = bool(raw["fold_projects"]) if raw.get("fold_projects") is not None else fold_projects
+            item_sync_mode = str(raw["sync_mode"]) if raw.get("sync_mode") else (drive_sync_mode if is_drive else "realtime")
+            item_sync_interval = (
+                int(raw["sync_interval_minutes"])
+                if raw.get("sync_interval_minutes") is not None
+                else (drive_sync_interval_minutes if is_drive else 30)
+            )
             extra_ignores: list[str] = list(raw.get("ignore_patterns") or [])
             if use_drive_noise_filter:
-                defaults = WHOLE_DRIVE_IGNORE_DIRS if (kind == "data_drive" or _is_drive_root(resolved)) else SENSITIVE_USER_IGNORE_DIRS
+                defaults = WHOLE_DRIVE_IGNORE_DIRS if is_drive else SENSITIVE_USER_IGNORE_DIRS
                 extra_ignores = list(dict.fromkeys([*defaults, *extra_ignores]))
 
             try:
@@ -109,6 +118,8 @@ class ScanJobManager:
                     name=raw.get("name"),
                     fold_projects=item_fold,
                     ignore_patterns=extra_ignores,
+                    sync_mode=item_sync_mode,
+                    sync_interval_minutes=item_sync_interval,
                 )
                 created_mounts.append(mount)
             except ValueError as exc:

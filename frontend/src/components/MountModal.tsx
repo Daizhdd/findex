@@ -4,6 +4,7 @@ import { Dialog } from './Dialog'
 import { api } from '../api'
 import type { ScanResult } from '../types'
 import { FolderPickerModal } from './FolderPickerModal'
+import { MountSyncModeControl, type SyncMode } from './MountSyncModeControl'
 
 interface MountModalProps {
   onClose: () => void
@@ -16,6 +17,8 @@ export function MountModal({ onClose, onCreated, defaultPath = '' }: MountModalP
   const [path, setPath] = useState(defaultPath)
   const [name, setName] = useState('')
   const [foldProjects, setFoldProjects] = useState(true)
+  const [syncMode, setSyncMode] = useState<SyncMode>('realtime')
+  const [syncInterval, setSyncInterval] = useState(30)
   const [ignoreInput, setIgnoreInput] = useState('')
   const [quickDirs, setQuickDirs] = useState<{ label: string; path: string }[]>([])
   const [showFolderPicker, setShowFolderPicker] = useState(false)
@@ -48,6 +51,8 @@ export function MountModal({ onClose, onCreated, defaultPath = '' }: MountModalP
         name: name.trim() || undefined,
         fold_projects: foldProjects,
         ignore_patterns: patterns,
+        sync_mode: syncMode,
+        sync_interval_minutes: syncInterval,
       })
       onCreated(scan)
       onClose()
@@ -172,6 +177,17 @@ export function MountModal({ onClose, onCreated, defaultPath = '' }: MountModalP
                   </div>
                 </div>
               </label>
+
+              <MountSyncModeControl
+                variant="card"
+                mode={syncMode}
+                intervalMinutes={syncInterval}
+                disabled={submitting}
+                onChange={(mode, minutes) => {
+                  setSyncMode(mode)
+                  setSyncInterval(minutes)
+                }}
+              />
             </fieldset>
           </div>
           {error && <p role="alert" className="fx-error mx-4 mb-3 max-h-[24dvh] overflow-auto">{error}</p>}

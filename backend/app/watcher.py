@@ -47,14 +47,23 @@ class _MountEventHandler(FileSystemEventHandler):
 class WatcherManager:
     """One debounced worker. A burst creates at most one pending job per mount."""
 
-    def __init__(self, db: Database, debounce_seconds: float = 1.2) -> None:
+    def __init__(
+        self,
+        db: Database,
+        debounce_seconds: float = 1.2,
+        interval_check_seconds: float = 15.0,
+    ) -> None:
         self.db = db
         self.debounce_seconds = debounce_seconds
+        self.interval_check_seconds = interval_check_seconds
         self._lifecycle = threading.RLock()
         self._condition = threading.Condition()
         self._observer: Observer | None = None
         self._worker: threading.Thread | None = None
         self._watches: dict[int, Any] = {}
+        self._enabled_mounts: set[int] = set()
+        self._interval_mounts: dict[int, float] = {}
+        self._manual_mounts: set[int] = set()
         self._pending: dict[int, tuple[float, float]] = {}
         self._active: int | None = None
         self._errors: dict[int, str] = {}
@@ -84,6 +93,9 @@ class WatcherManager:
                 worker, self._worker = self._worker, None
                 self._pending.clear()
                 self._watches.clear()
+                self._enabled_mounts.clear()
+                self._interval_mounts.clear()
+                self._manual_mounts.clear()
                 self._errors.clear()
                 self._active = None
                 self._condition.notify_all()
@@ -95,28 +107,44 @@ class WatcherManager:
                 worker.join(timeout=3.0)
 
     def sync_mounts(self) -> None:
-        """Align watches, reporting unavailable roots and registration failures."""
+        """Align realtime watches, interval schedules, and manual mounts cleanly."""
         with self._lifecycle:
             observer = self._observer
             if not observer:
                 return
             mounts = {m["id"]: m for m in self.db.list_mounts() if m["enabled"]}
             available = {mid for mid, m in mounts.items() if Path(m["path"]).is_dir()}
+            realtime_ids = {
+                mid for mid in available if (mounts[mid].get("sync_mode") or "realtime") == "realtime"
+            }
+            interval_map = {
+                mid: max(5, int(mounts[mid].get("sync_interval_minutes") or 30)) * 60.0
+                for mid in available
+                if mounts[mid].get("sync_mode") == "interval"
+            }
+            manual_ids = {
+                mid for mid in available if mounts[mid].get("sync_mode") == "manual"
+            }
             with self._condition:
-                obsolete = [self._watches.pop(mid) for mid in self._watches.keys() - available]
-                for mid in self._pending.keys() - available:
-                    self._pending.pop(mid)
+                obsolete = [self._watches.pop(mid) for mid in self._watches.keys() - realtime_ids]
+                self._enabled_mounts = set(available)
+                self._interval_mounts = interval_map
+                self._manual_mounts = manual_ids
+                for mid in list(self._pending):
+                    if mid not in available:
+                        self._pending.pop(mid, None)
                 self._errors = {
                     mid: m["scan_error"] if mid in available else "挂载目录不存在或不可访问"
                     for mid, m in mounts.items() if m["scan_error"] or mid not in available
                 }
+                self._condition.notify_all()
             for watch in obsolete:
                 # Watchdog may already have removed a watch on a deleted directory.
                 try:
                     observer.unschedule(watch)
                 except KeyError:
                     continue
-            for mid in available - self._watches.keys():
+            for mid in realtime_ids - self._watches.keys():
                 path = mounts[mid]["path"]
                 try:
                     handler = _MountEventHandler(self, mid, Path(path))
@@ -130,7 +158,7 @@ class WatcherManager:
 
     def schedule_rescan(self, mount_id: int) -> None:
         with self._condition:
-            if mount_id not in self._watches:
+            if mount_id not in self._enabled_mounts:
                 return
             self._last_event_at = time.time()
             self._events_handled += 1
@@ -140,18 +168,49 @@ class WatcherManager:
             self._pending[mount_id] = (min(now + self.debounce_seconds, deadline), deadline)
             self._condition.notify()
 
+    def _enqueue_due_interval_mounts(self) -> None:
+        with self._condition:
+            interval_snapshot = dict(self._interval_mounts)
+            pending_or_active = set(self._pending)
+            if self._active is not None:
+                pending_or_active.add(self._active)
+        if not interval_snapshot:
+            return
+        now_wall = time.time()
+        due: list[int] = []
+        for mid, interval_sec in interval_snapshot.items():
+            if mid in pending_or_active:
+                continue
+            mount = self.db.get_mount(mid)
+            if not mount or not mount["enabled"] or mount.get("sync_mode") != "interval":
+                continue
+            last_ts = mount.get("last_scan_attempt_at") or mount.get("last_scanned_at") or 0.0
+            if now_wall - float(last_ts) >= interval_sec:
+                due.append(mid)
+        if due:
+            now_mono = time.monotonic()
+            with self._condition:
+                for mid in due:
+                    if mid in self._interval_mounts and mid not in self._pending and mid != self._active:
+                        self._pending[mid] = (now_mono, now_mono)
+
     def _run(self) -> None:
         while True:
+            self._enqueue_due_interval_mounts()
             with self._condition:
                 if self._worker is not threading.current_thread():
                     return
                 if not self._pending:
-                    self._condition.wait()
+                    if self._interval_mounts:
+                        self._condition.wait(timeout=self.interval_check_seconds)
+                    else:
+                        self._condition.wait()
                     continue
                 mid = min(self._pending, key=self._pending.get)
                 delay = self._pending[mid][0] - time.monotonic()
                 if delay > 0:
-                    self._condition.wait(timeout=delay)
+                    wait_for = min(delay, self.interval_check_seconds) if self._interval_mounts else delay
+                    self._condition.wait(timeout=wait_for)
                     continue
                 self._pending.pop(mid)
                 self._active = mid
@@ -164,7 +223,7 @@ class WatcherManager:
                 if self._worker is not threading.current_thread():
                     return
                 self._active = None
-                if mid in self._watches:
+                if mid in self._enabled_mounts:
                     if error:
                         self._errors[mid] = error
                     else:
@@ -178,6 +237,8 @@ class WatcherManager:
             return {
                 "running": self._observer is not None and self._observer.is_alive(),
                 "watched_mounts": len(self._watches),
+                "interval_mounts": len(self._interval_mounts),
+                "manual_mounts": len(self._manual_mounts),
                 "pending_syncs": len(pending),
                 "events_handled": self._events_handled,
                 "last_event_at": self._last_event_at,

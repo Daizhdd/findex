@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { Dialog } from './Dialog'
+import { MountSyncModeControl, type SyncMode } from './MountSyncModeControl'
 import { formatBytes } from '../utils'
 import type {
   DiscoverySource,
@@ -47,6 +48,8 @@ export function DiscoveryModal({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [foldProjects, setFoldProjects] = useState(true)
   const [useDriveNoiseFilter, setUseDriveNoiseFilter] = useState(true)
+  const [driveSyncMode, setDriveSyncMode] = useState<SyncMode>('interval')
+  const [driveSyncInterval, setDriveSyncInterval] = useState(30)
   const [showIgnores, setShowIgnores] = useState(false)
 
   const mountedRef = useRef(true)
@@ -170,6 +173,8 @@ export function DiscoveryModal({
         })),
         fold_projects: foldProjects,
         use_drive_noise_filter: useDriveNoiseFilter,
+        drive_sync_mode: driveSyncMode,
+        drive_sync_interval_minutes: driveSyncInterval,
       }
       await onStartIntake(req)
       if (mountedRef.current) onClose()
@@ -493,6 +498,21 @@ export function DiscoveryModal({
                 </span>
               ))}
             </div>
+          )}
+
+          {dataDrives.length > 0 && (
+            <MountSyncModeControl
+              variant="card"
+              title="数据盘同步方式"
+              description="个人资料目录默认实时监听；整块数据盘推荐定时同步或仅手动同步，减轻后台读写压力。"
+              mode={driveSyncMode}
+              intervalMinutes={driveSyncInterval}
+              disabled={submitting}
+              onChange={(mode, minutes) => {
+                setDriveSyncMode(mode)
+                setDriveSyncInterval(minutes)
+              }}
+            />
           )}
         </div>
 

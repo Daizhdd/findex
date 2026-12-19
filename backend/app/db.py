@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS entry_tags (
     FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
 );
 
+CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id, entry_id);
+
 CREATE TABLE IF NOT EXISTS smart_collections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
@@ -112,6 +114,47 @@ def _overlap(path: Path, existing: str) -> bool:
     return path.is_relative_to(other) or other.is_relative_to(path)
 
 
+VALID_SYNC_MODES = ("realtime", "interval", "manual")
+FTS5_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+        name,
+        rel_path,
+        note,
+        pinyin_full,
+        pinyin_abbr,
+        content='entries',
+        content_rowid='id',
+        tokenize='trigram'
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS entries_fts_ai AFTER INSERT ON entries BEGIN
+        INSERT INTO entries_fts(rowid, name, rel_path, note, pinyin_full, pinyin_abbr)
+        VALUES (new.id, new.name, new.rel_path, new.note, new.pinyin_full, new.pinyin_abbr);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS entries_fts_ad AFTER DELETE ON entries BEGIN
+        INSERT INTO entries_fts(entries_fts, rowid, name, rel_path, note, pinyin_full, pinyin_abbr)
+        VALUES ('delete', old.id, old.name, old.rel_path, old.note, old.pinyin_full, old.pinyin_abbr);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS entries_fts_au AFTER UPDATE OF name, rel_path, note, pinyin_full, pinyin_abbr ON entries BEGIN
+        INSERT INTO entries_fts(entries_fts, rowid, name, rel_path, note, pinyin_full, pinyin_abbr)
+        VALUES ('delete', old.id, old.name, old.rel_path, old.note, old.pinyin_full, old.pinyin_abbr);
+        INSERT INTO entries_fts(rowid, name, rel_path, note, pinyin_full, pinyin_abbr)
+        VALUES (new.id, new.name, new.rel_path, new.note, new.pinyin_full, new.pinyin_abbr);
+    END
+    """,
+)
+
+
+def _fts5_phrase(token: str) -> str:
+    return '"' + token.replace('"', '""') + '"'
+
+
 class Database:
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or DB_PATH
@@ -119,6 +162,7 @@ class Database:
         self._lock = threading.RLock()
         self._batch_undo: BatchUndo | None = None
         self._scan_locks: WeakValueDictionary[int, threading.RLock] = WeakValueDictionary()
+        self._fts5_enabled = False
         self.init_db()
 
     def scan_lock(self, mount_id: int) -> threading.RLock:
@@ -167,6 +211,8 @@ class Database:
                     "last_scan_attempt_at": "REAL",
                     "scan_error_count": "INTEGER NOT NULL DEFAULT 0",
                     "scan_error": "TEXT NOT NULL DEFAULT ''",
+                    "sync_mode": "TEXT NOT NULL DEFAULT 'realtime'",
+                    "sync_interval_minutes": "INTEGER NOT NULL DEFAULT 30",
                 }),
             ):
                 columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -181,6 +227,18 @@ class Database:
                 "CREATE VIEW IF NOT EXISTS active_entries AS "
                 "SELECT * FROM entries WHERE missing_since IS NULL"
             )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_entries_active_mtime ON entries(missing_since, mtime DESC, id DESC)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_entries_active_mount ON entries(missing_since, mount_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_entries_active_cat ON entries(missing_since, category)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_entries_active_ext ON entries(missing_since, ext)"
+            )
             # Backfill pinyin columns for legacy rows that do not have them yet.
             stale_py = conn.execute(
                 "SELECT id, name, rel_path, note FROM entries WHERE pinyin_full = '' AND name != ''"
@@ -193,6 +251,7 @@ class Database:
                         for r in stale_py
                     ],
                 )
+            self._init_fts5(conn)
             # Seed default smart collections if empty
             row = conn.execute("SELECT COUNT(*) AS cnt FROM smart_collections").fetchone()
             if row and row["cnt"] == 0:
@@ -211,6 +270,28 @@ class Database:
                             now,
                         ),
                     )
+
+    @property
+    def fts5_enabled(self) -> bool:
+        return self._fts5_enabled
+
+    def _init_fts5(self, conn: sqlite3.Connection) -> None:
+        try:
+            existed = (
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries_fts'"
+                ).fetchone()
+                is not None
+            )
+            for stmt in FTS5_STATEMENTS:
+                conn.execute(stmt)
+            if not existed:
+                has_rows = conn.execute("SELECT 1 FROM entries LIMIT 1").fetchone() is not None
+                if has_rows:
+                    conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('rebuild')")
+            self._fts5_enabled = True
+        except sqlite3.Error:
+            self._fts5_enabled = False
 
     # ---------- Activity Logs ----------
     def log_activity(self, event_type: str, message: str, detail: str = "") -> None:
@@ -243,6 +324,8 @@ class Database:
                 d["enabled"] = bool(d["enabled"])
                 d["fold_projects"] = bool(d["fold_projects"])
                 d["ignore_patterns"] = json.loads(d["ignore_patterns"] or "[]")
+                d["sync_mode"] = d.get("sync_mode") or "realtime"
+                d["sync_interval_minutes"] = int(d.get("sync_interval_minutes") or 30)
                 result.append(d)
             return result
 
@@ -255,6 +338,8 @@ class Database:
             d["enabled"] = bool(d["enabled"])
             d["fold_projects"] = bool(d["fold_projects"])
             d["ignore_patterns"] = json.loads(d["ignore_patterns"] or "[]")
+            d["sync_mode"] = d.get("sync_mode") or "realtime"
+            d["sync_interval_minutes"] = int(d.get("sync_interval_minutes") or 30)
             return d
 
     def check_mount_overlap(self, mount_id: int, root: Path) -> None:
@@ -270,10 +355,14 @@ class Database:
         name: str | None = None,
         fold_projects: bool = True,
         ignore_patterns: list[str] | None = None,
+        sync_mode: str = "realtime",
+        sync_interval_minutes: int = 30,
     ) -> dict[str, Any]:
         norm_path = str(Path(path).resolve())
         display_name = (name or "").strip() or Path(norm_path).name or norm_path
         patterns_json = json.dumps(ignore_patterns or [], ensure_ascii=False)
+        mode = sync_mode if sync_mode in VALID_SYNC_MODES else "realtime"
+        interval = max(5, min(1440, int(sync_interval_minutes)))
         now = time.time()
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -282,10 +371,13 @@ class Database:
                     raise ValueError(f"与已挂载的「{existing['name']}」相同或存在父子关系")
             cur = conn.execute(
                 """
-                INSERT INTO mounts (path, name, enabled, fold_projects, ignore_patterns, created_at)
-                VALUES (?, ?, 1, ?, ?, ?)
+                INSERT INTO mounts (
+                    path, name, enabled, fold_projects, ignore_patterns,
+                    sync_mode, sync_interval_minutes, created_at
+                )
+                VALUES (?, ?, 1, ?, ?, ?, ?, ?)
                 """,
-                (norm_path, display_name, int(fold_projects), patterns_json, now),
+                (norm_path, display_name, int(fold_projects), patterns_json, mode, interval, now),
             )
             mount_id = cur.lastrowid
         assert mount_id is not None
@@ -302,6 +394,13 @@ class Database:
             allowed["fold_projects"] = int(bool(fields["fold_projects"]))
         if "ignore_patterns" in fields and fields["ignore_patterns"] is not None:
             allowed["ignore_patterns"] = json.dumps(fields["ignore_patterns"], ensure_ascii=False)
+        if "sync_mode" in fields and fields["sync_mode"] is not None:
+            mode = str(fields["sync_mode"])
+            if mode not in VALID_SYNC_MODES:
+                raise ValueError(f"不支持的同步方式：{mode}")
+            allowed["sync_mode"] = mode
+        if "sync_interval_minutes" in fields and fields["sync_interval_minutes"] is not None:
+            allowed["sync_interval_minutes"] = max(5, min(1440, int(fields["sync_interval_minutes"])))
         if not allowed:
             return self.get_mount(mount_id)
         sets = ", ".join(f"{k} = ?" for k in allowed)
@@ -763,8 +862,8 @@ class Database:
                 for tok in tokens:
                     like = literal_pattern(tok)
                     is_pinyin_candidate = tok.isascii() and tok.isalnum()
+                    use_fts = self._fts5_enabled and len(tok) >= 3 and "\x00" not in tok
                     if is_pinyin_candidate:
-                        py_like = literal_pattern(tok)
                         matched_tag_ids = [
                             tid
                             for tid, t_full, t_abbr in tag_py_cache
@@ -779,33 +878,61 @@ class Database:
                                 f"WHERE et_py.entry_id = e.id AND et_py.tag_id IN ({t_ph}))"
                             )
                             tag_py_params = matched_tag_ids
-                        where.append(
-                            f"""(
-                                e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
-                                OR e.note LIKE ? ESCAPE '!'
-                                OR e.pinyin_full LIKE ? ESCAPE '!'
-                                OR e.pinyin_abbr LIKE ? ESCAPE '!'
-                                OR EXISTS (
-                                    SELECT 1 FROM entry_tags et2
-                                    JOIN tags t2 ON t2.id = et2.tag_id
-                                    WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
-                                ){tag_py_clause}
-                            )"""
-                        )
-                        params.extend([like, like, like, py_like, py_like, like, *tag_py_params])
+                        if use_fts:
+                            where.append(
+                                f"""(
+                                    e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)
+                                    OR EXISTS (
+                                        SELECT 1 FROM entry_tags et2
+                                        JOIN tags t2 ON t2.id = et2.tag_id
+                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
+                                    ){tag_py_clause}
+                                )"""
+                            )
+                            params.extend([_fts5_phrase(tok), like, *tag_py_params])
+                        else:
+                            py_like = literal_pattern(tok)
+                            where.append(
+                                f"""(
+                                    e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
+                                    OR e.note LIKE ? ESCAPE '!'
+                                    OR e.pinyin_full LIKE ? ESCAPE '!'
+                                    OR e.pinyin_abbr LIKE ? ESCAPE '!'
+                                    OR EXISTS (
+                                        SELECT 1 FROM entry_tags et2
+                                        JOIN tags t2 ON t2.id = et2.tag_id
+                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
+                                    ){tag_py_clause}
+                                )"""
+                            )
+                            params.extend([like, like, like, py_like, py_like, like, *tag_py_params])
                     else:
-                        where.append(
-                            """(
-                                e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
-                                OR e.note LIKE ? ESCAPE '!'
-                                OR EXISTS (
-                                    SELECT 1 FROM entry_tags et2
-                                    JOIN tags t2 ON t2.id = et2.tag_id
-                                    WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
-                                )
-                            )"""
-                        )
-                        params.extend([like, like, like, like])
+                        if use_fts:
+                            fts_cols = "{name rel_path note} : " + _fts5_phrase(tok)
+                            where.append(
+                                """(
+                                    e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)
+                                    OR EXISTS (
+                                        SELECT 1 FROM entry_tags et2
+                                        JOIN tags t2 ON t2.id = et2.tag_id
+                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
+                                    )
+                                )"""
+                            )
+                            params.extend([fts_cols, like])
+                        else:
+                            where.append(
+                                """(
+                                    e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
+                                    OR e.note LIKE ? ESCAPE '!'
+                                    OR EXISTS (
+                                        SELECT 1 FROM entry_tags et2
+                                        JOIN tags t2 ON t2.id = et2.tag_id
+                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
+                                    )
+                                )"""
+                            )
+                            params.extend([like, like, like, like])
 
         if category:
             where.append("e.category = ?")

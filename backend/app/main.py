@@ -92,6 +92,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
     def api_health() -> dict[str, Any]:
         return {
             "status": "ok",
+            "fts5": db.fts5_enabled,
             "watcher": watcher.status(),
         }
 
@@ -124,6 +125,8 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
                 name=body.name,
                 fold_projects=body.fold_projects,
                 ignore_patterns=body.ignore_patterns,
+                sync_mode=body.sync_mode,
+                sync_interval_minutes=body.sync_interval_minutes,
             )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -197,6 +200,8 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
                 [item.model_dump() for item in body.items],
                 fold_projects=body.fold_projects,
                 use_drive_noise_filter=body.use_drive_noise_filter,
+                drive_sync_mode=body.drive_sync_mode,
+                drive_sync_interval_minutes=body.drive_sync_interval_minutes,
             )
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

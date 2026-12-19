@@ -6,11 +6,16 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 
+SyncMode = Literal["realtime", "interval", "manual"]
+
+
 class MountCreate(BaseModel):
     path: str = Field(..., min_length=1)
     name: str | None = None
     fold_projects: bool = True
     ignore_patterns: list[str] = Field(default_factory=list)
+    sync_mode: SyncMode = "realtime"
+    sync_interval_minutes: int = Field(default=30, ge=5, le=1440)
 
 
 class MountUpdate(BaseModel):
@@ -18,6 +23,8 @@ class MountUpdate(BaseModel):
     enabled: bool | None = None
     fold_projects: bool | None = None
     ignore_patterns: list[str] | None = None
+    sync_mode: SyncMode | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
 
 
 class TagCreate(BaseModel):
@@ -173,12 +180,16 @@ class IntakeItem(BaseModel):
     kind: Literal["user_folder", "data_drive"] | None = None
     fold_projects: bool | None = None
     ignore_patterns: list[str] = Field(default_factory=list, max_length=128)
+    sync_mode: SyncMode | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
 
 
 class IntakeRequest(BaseModel):
     items: list[IntakeItem] = Field(..., min_length=1, max_length=64)
     fold_projects: bool = True
     use_drive_noise_filter: bool = True
+    drive_sync_mode: SyncMode = "interval"
+    drive_sync_interval_minutes: int = Field(default=30, ge=5, le=1440)
 
 
 class ScanResult(BaseModel):
