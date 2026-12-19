@@ -227,7 +227,12 @@ def _sanitize_folder_name(name: str) -> str:
     invalid = '<>:"/\\|?*'
     out = "".join("_" if ch in invalid else ch for ch in name).strip().rstrip(".")
     out = out.rstrip(" .") or "未分类"
-    return "_" + out if sys.platform == "win32" and Path(out).is_reserved() else out
+    if sys.platform == "win32":
+        isreserved = getattr(os.path, "isreserved", None)
+        if isreserved is not None:
+            return "_" + out if isreserved(out) else out
+        return "_" + out if Path(out).is_reserved() else out
+    return out
 
 
 def _create_windows_shortcuts(pairs: list[tuple[str, str]]) -> int:
@@ -507,6 +512,7 @@ def export_mirror(
     q: str = "",
     tag_id: int | None = None,
     starred: bool | None = None,
+    entry_ids: list[int] | None = None,
     clean_previous: bool = True,
     preview: bool = False,
     preview_token: str | None = None,
@@ -516,22 +522,31 @@ def export_mirror(
         root = _mirror_root(db, target_dir)
         if mode not in {"shortcut", "hardlink"} or group_by not in {"tag", "category", "flat"}:
             raise ValueError("不支持的镜像模式或分组方式")
-        if category is not None and category not in CATEGORY_META:
-            raise ValueError("不支持的分类")
-        rules = None
-        if collection_id is not None:
-            col = db.get_collection(collection_id)
-            if not col:
-                raise ValueError("智能合集不存在")
-            rules = col["rules"]
-        entries, total = db.query_entries(
-            q=q, tag_id=tag_id, starred=starred, category=category, mount_id=mount_id,
-            rules=rules, limit=MIRROR_LIMIT, offset=0,
-        )
-        if total > MIRROR_LIMIT:
-            raise ValueError(f"当前匹配 {total} 项，每次最多导出 {MIRROR_LIMIT} 项。请缩小筛选范围后重试")
-        if total != len(entries):
-            raise ValueError("索引已变化，请重新预览")
+        if entry_ids is not None:
+            unique_ids = list(dict.fromkeys(int(i) for i in entry_ids))
+            if not unique_ids:
+                raise ValueError("未选择任何要导出的条目")
+            if len(unique_ids) > MIRROR_LIMIT:
+                raise ValueError(f"当前选择 {len(unique_ids)} 项，每次最多导出 {MIRROR_LIMIT} 项")
+            entries = db.get_entries_by_ids(unique_ids)
+            total = len(entries)
+        else:
+            if category is not None and category not in CATEGORY_META:
+                raise ValueError("不支持的分类")
+            rules = None
+            if collection_id is not None:
+                col = db.get_collection(collection_id)
+                if not col:
+                    raise ValueError("智能合集不存在")
+                rules = col["rules"]
+            entries, total = db.query_entries(
+                q=q, tag_id=tag_id, starred=starred, category=category, mount_id=mount_id,
+                rules=rules, limit=MIRROR_LIMIT, offset=0,
+            )
+            if total > MIRROR_LIMIT:
+                raise ValueError(f"当前匹配 {total} 项，每次最多导出 {MIRROR_LIMIT} 项。请缩小筛选范围后重试")
+            if total != len(entries):
+                raise ValueError("索引已变化，请重新预览")
         previous, owned, preserved = _previous_mirror(db, root)
         plan = []
         skipped = 0

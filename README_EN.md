@@ -125,12 +125,15 @@ pytest -v
 
 | Shortcut | Action |
 | :--- | :--- |
-| `/` or `Ctrl + K` | Focus search for filenames, paths, notes, or tags |
+| `/` or `Ctrl + K` | Focus search for filenames, Chinese Pinyin (full/initials), paths, notes, or tags |
 | `Ctrl + B` | Toggle the sidebar |
 | `Enter` | From search, focus the first result once loaded. On a file, open details |
 | Arrow keys, `Home` / `End` | Move between files or jump to the first / last loaded item |
+| `Ctrl / Cmd + Click` | Toggle multi-select on an item to reveal the floating batch action bar |
+| `Shift + Click` | Select a contiguous range of loaded items |
+| `Ctrl / Cmd + A` | Select all currently loaded items |
 | `Space` or double-click a file | Open QuickLook. Use `←` / `→` to move between loaded files |
-| `Esc` | Clear the search field or close the active preview, details pane, or dialog |
+| `Esc` | Clear search/multi-selection, or close the active preview, details pane, or dialog |
 
 ---
 

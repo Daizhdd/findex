@@ -32,6 +32,17 @@ class EntryTagsUpdate(BaseModel):
     tag_ids: list[int] = Field(default_factory=list)
 
 
+class BatchStarRequest(BaseModel):
+    entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
+    starred: bool
+
+
+class BatchTagsRequest(BaseModel):
+    entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
+    tag_ids: list[int] = Field(default_factory=list, max_length=200)
+    mode: Literal["add", "remove", "replace"] = "add"
+
+
 class SmartCollectionRules(BaseModel):
     categories: list[str] = Field(default_factory=list)
     exts: list[str] = Field(default_factory=list)
@@ -69,6 +80,7 @@ class MirrorExportRequest(BaseModel, extra="forbid"):
     q: str = ""
     tag_id: int | None = None
     starred: bool | None = None
+    entry_ids: list[int] | None = None
     clean_previous: bool = True
     preview: bool = False
     preview_token: str | None = None
