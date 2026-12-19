@@ -59,6 +59,10 @@ Project folding shows subfolders containing markers such as `.git`, `package.jso
 ### 2. Spacebar QuickLook Preview (with Static HTML Preview)
 Press **`Space`** on any item to launch a full-size preview overlay and flip through images, audio, video, PDFs, code, or project trees using **`← / →`**. HTML opens as source code. The optional isolated static view displays up to 64 KiB without scripts or external resources.
 
+**ZIP directory preview** — Select a ZIP for a summary or press Space to browse folders. Use `Ctrl / Cmd + F` to search paths and filenames across folders. Separate keywords with spaces. Choose **所在目录** on a match to reveal it in its folder, or press `Esc` in the search field to clear the query. Sizes and encryption flags come from directory metadata. Preview never extracts, executes, or verifies member contents. It uses a GBK fallback for some older Chinese filenames.
+
+The central directory must fit within 2 MiB. The preview lists up to 2,000 entries and 131,072 path characters, skipping excessively deep, long, or unsafe paths. Search covers the displayed subset. Totals still describe the entire archive.
+
 <div align="center">
   <img src="./docs/screenshots/quicklook-preview.png" alt="Spacebar QuickLook Preview" width="94%" />
 </div>

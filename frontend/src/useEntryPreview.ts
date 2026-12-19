@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
-import type { EntryItem, EntryPreview } from './types'
+import type { EntryItem, FilePreviewData } from './types'
 
 export function useEntryPreview(entry: EntryItem) {
-  const [preview, setPreview] = useState<EntryPreview | null>(null)
+  const [preview, setPreview] = useState<FilePreviewData | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller

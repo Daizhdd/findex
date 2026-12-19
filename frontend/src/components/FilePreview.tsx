@@ -3,6 +3,7 @@ import {
   Code2, Eye, ExternalLink, File, Focus, Folder, Music, RefreshCw, ShieldCheck, Star, WrapText,
   ZoomIn, ZoomOut,
 } from 'lucide-react'
+import { ZipPreview } from './ZipPreview'
 import { useEntryPreview } from '../useEntryPreview'
 import type { EntryItem } from '../types'
 import { CATEGORY_STYLE, formatBytes, PROJECT_TYPE_LABELS } from '../utils'
@@ -105,6 +106,8 @@ function PreviewContent({ entry, compact, onOpen, retry }: PreviewProps & { retr
       )}
     </>
   )
+
+  if (preview.kind === 'zip') return <ZipPreview preview={preview} compact={compact} />
 
   if (preview.kind === 'project') return (
     <div className={compact ? 'max-h-52 overflow-auto p-3' : 'fx-scroll w-full max-w-3xl self-center p-5 sm:p-8'}>
