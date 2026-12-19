@@ -10,6 +10,7 @@ import type {
   TagItem,
 } from './types'
 import type { EntryFilters } from './components/entryFiltersModel'
+import type { IntakeRequest, LocalDiscoveryData, ScanJobStatus } from './components/discoveryTypes'
 
 // The list and full-scope mirror must always use the same search constraints.
 export function entryScope(nav: NavSection, search: string, filters: EntryFilters) {
@@ -134,6 +135,21 @@ export const api = {
     request<ScanResult>(`/api/mounts/${id}/scan`, { method: 'POST' }),
 
   scanAll: () => request<{ results: (ScanResult | { mount_id: number; error: string })[] }>('/api/scan-all', { method: 'POST' }),
+
+  getLocalDiscovery: () => request<LocalDiscoveryData>('/api/discovery/local'),
+
+  startDiscoveryIntake: (body: IntakeRequest) =>
+    request<ScanJobStatus>('/api/discovery/intake', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getCurrentScanJob: () => request<{ job: ScanJobStatus | null }>('/api/scan-jobs/current'),
+
+  cancelScanJob: (jobId: string) =>
+    request<ScanJobStatus>(`/api/scan-jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST',
+    }),
 
   createTag: (name: string, color: string) =>
     request<TagItem>('/api/tags', { method: 'POST', body: JSON.stringify({ name, color }) }),

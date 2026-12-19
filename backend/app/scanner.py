@@ -4,9 +4,10 @@ import fnmatch
 import hashlib
 import os
 import stat
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .classifier import classify_extension, suggest_auto_tags
 from .config import (
@@ -20,6 +21,10 @@ from .config import (
 from .db import Database
 
 QUICK_HASH_CHUNK = 32 * 1024  # 32 KB head + 32 KB tail
+
+
+class ScanCancelledError(Exception):
+    """Raised when an asynchronous background scan is cancelled by the user."""
 
 
 def compute_quick_hash(path: Path, size: int) -> str:
@@ -61,10 +66,18 @@ def _matches_ignore(name: str, rel_path: str, extra_patterns: list[str]) -> bool
         return True
     if name.startswith(".findex"):
         return True
+    lower_name = name.lower()
+    lower_rel = rel_path.replace("\\", "/").lower()
     for pat in extra_patterns:
         if not pat:
             continue
-        if fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel_path, pat):
+        lower_pat = pat.replace("\\", "/").lower()
+        if (
+            fnmatch.fnmatch(name, pat)
+            or fnmatch.fnmatch(rel_path, pat)
+            or fnmatch.fnmatchcase(lower_name, lower_pat)
+            or fnmatch.fnmatchcase(lower_rel, lower_pat)
+        ):
             return True
     return False
 
@@ -133,16 +146,23 @@ def is_index_artifact(path: Path, db_path: Path) -> bool:
 
 
 def _summarize_project_dir(
-    dir_path: Path, extra_patterns: list[str], db_path: Path
+    dir_path: Path,
+    extra_patterns: list[str],
+    db_path: Path,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[int, int, float]:
     """Bubble up errors instead of replacing a complete summary with a partial size."""
     total_size = file_count = 0
     latest_mtime = dir_path.stat().st_mtime
     stack = [dir_path]
     while stack:
+        if cancel_event and cancel_event.is_set():
+            raise ScanCancelledError("扫描已取消")
         current = stack.pop()
         with os.scandir(current) as it:
             for entry in it:
+                if cancel_event and (file_count & 63) == 0 and cancel_event.is_set():
+                    raise ScanCancelledError("扫描已取消")
                 path = Path(entry.path)
                 if is_index_artifact(path, db_path) or _matches_ignore(
                     entry.name, str(path.relative_to(dir_path)), extra_patterns
@@ -160,7 +180,14 @@ def _summarize_project_dir(
     return total_size, file_count, latest_mtime
 
 
-def scan_mount(db: Database, mount_id: int, *, background: bool = False) -> dict[str, Any]:
+def scan_mount(
+    db: Database,
+    mount_id: int,
+    *,
+    background: bool = False,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """Serialize the entire walk and commit, not just the final SQLite write."""
     with db.scan_lock(mount_id):
         mount = db.get_mount(mount_id)
@@ -169,7 +196,17 @@ def scan_mount(db: Database, mount_id: int, *, background: bool = False) -> dict
         if background and not mount["enabled"]:
             return {"mount_id": mount_id, "skipped": True}
         try:
-            return _scan_locked(db, mount, background)
+            if progress_cb is None and cancel_event is None:
+                return _scan_locked(db, mount, background)
+            return _scan_locked(
+                db,
+                mount,
+                background,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+        except ScanCancelledError:
+            raise
         except OSError as exc:
             db.record_scan_failure(mount_id, str(exc))
             if not background or str(exc) != mount["scan_error"]:
@@ -177,7 +214,14 @@ def scan_mount(db: Database, mount_id: int, *, background: bool = False) -> dict
             raise
 
 
-def _scan_locked(db: Database, mount: dict[str, Any], background: bool) -> dict[str, Any]:
+def _scan_locked(
+    db: Database,
+    mount: dict[str, Any],
+    background: bool,
+    *,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     t0 = time.perf_counter()
     mount_id = mount["id"]
     root = Path(mount["path"])
@@ -198,6 +242,25 @@ def _scan_locked(db: Database, mount: dict[str, Any], background: bool) -> dict[
 
     error_count = 0
     first_error = ""
+    last_progress_at = 0.0
+
+    def emit_progress(current_dir: Path, *, force: bool = False) -> None:
+        nonlocal last_progress_at
+        if progress_cb is None:
+            return
+        now = time.monotonic()
+        if not force and (now - last_progress_at) < 0.15:
+            return
+        last_progress_at = now
+        progress_cb(
+            {
+                "current_dir": str(current_dir),
+                "scanned_files": file_count,
+                "folded_projects": project_count,
+                "total_size": total_size,
+                "error_count": error_count,
+            }
+        )
 
     def note_error(path: Path, exc: OSError) -> None:
         nonlocal error_count, first_error
@@ -207,11 +270,17 @@ def _scan_locked(db: Database, mount: dict[str, Any], background: bool) -> dict[
 
     # Iterative BFS/DFS traversal. Root directory itself is never folded.
     stack: list[Path] = [root]
+    emit_progress(root, force=True)
     while stack:
+        if cancel_event and cancel_event.is_set():
+            raise ScanCancelledError("扫描已取消")
         current = stack.pop()
+        emit_progress(current)
         try:
             with os.scandir(current) as it:
                 for entry in it:
+                    if cancel_event and ((file_count + project_count) & 31) == 0 and cancel_event.is_set():
+                        raise ScanCancelledError("扫描已取消")
                     name = entry.name
                     entry_path = Path(entry.path)
                     rel_path = str(entry_path.relative_to(root))
@@ -228,7 +297,7 @@ def _scan_locked(db: Database, mount: dict[str, Any], background: bool) -> dict[
                                 proj_type = detect_project_type(entry_path)
                                 if proj_type:
                                     p_size, p_files, p_mtime = _summarize_project_dir(
-                                        entry_path, extra_patterns, db_path
+                                        entry_path, extra_patterns, db_path, cancel_event=cancel_event
                                     )
                                     rec = {
                                         "path": str(entry_path),
@@ -251,6 +320,7 @@ def _scan_locked(db: Database, mount: dict[str, Any], background: bool) -> dict[
                                         auto_tag_queue.append((rec["path"], tags))
                                     project_count += 1
                                     total_size += p_size
+                                    emit_progress(current)
                                     continue
                             stack.append(entry_path)
                         elif stat.S_ISREG(st.st_mode):
@@ -284,10 +354,20 @@ def _scan_locked(db: Database, mount: dict[str, Any], background: bool) -> dict[
                                 auto_tag_queue.append((rec["path"], tags))
                             file_count += 1
                             total_size += size
+                            if (file_count & 31) == 0:
+                                emit_progress(current)
+                    except ScanCancelledError:
+                        raise
                     except OSError as exc:
                         note_error(entry_path, exc)
+        except ScanCancelledError:
+            raise
         except OSError as exc:
             note_error(current, exc)
+
+    if cancel_event and cancel_event.is_set():
+        raise ScanCancelledError("扫描已取消")
+    emit_progress(root, force=True)
 
     error = f"扫描不完整，保留未读取的索引。首个错误：{first_error}" if error_count else ""
     _, removed = db.upsert_entries_for_mount(

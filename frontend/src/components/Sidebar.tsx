@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
-  Pencil, Plus, RefreshCw, Star, Tag, Trash2, X,
+  Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData, SmartCollection } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatRelativeTime } from '../utils'
@@ -12,6 +12,7 @@ interface SidebarProps {
   activeNav: NavSection
   onSelectNav: (nav: NavSection) => void
   onOpenMountModal: () => void
+  onOpenDiscoveryModal: () => void
   onOpenCollectionModal: (source?: SmartCollection, duplicate?: boolean) => void
   onScanMount: (mountId: number) => void
   onDeleteMount: (mountId: number, name: string) => void
@@ -55,7 +56,7 @@ function sameNav(a: NavSection, b: NavSection) {
 }
 
 export function Sidebar({
-  overview, activeNav, onSelectNav, onOpenMountModal, onOpenCollectionModal,
+  overview, activeNav, onSelectNav, onOpenMountModal, onOpenDiscoveryModal, onOpenCollectionModal,
   onScanMount, onDeleteMount, onDeleteCollection, scanningMountId, isScanningAll, onDismiss,
 }: SidebarProps) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -150,14 +151,29 @@ export function Sidebar({
         </div>
 
         <Group title="挂载目录" action={
-          <button className="shell-icon size-7" title="挂载新目录" aria-label="挂载新目录" onClick={onOpenMountModal}>
-            <FolderPlus size={16} />
-          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              className="shell-icon size-7 text-[var(--accent)]"
+              title="一键收纳本机资料"
+              aria-label="一键收纳本机资料"
+              onClick={onOpenDiscoveryModal}
+            >
+              <Sparkles size={15} />
+            </button>
+            <button className="shell-icon size-7" title="挂载新目录" aria-label="挂载新目录" onClick={onOpenMountModal}>
+              <FolderPlus size={16} />
+            </button>
+          </div>
         }>
           {overview && !mounts.length && (
-            <button className="nav-row text-[var(--ink-muted)]" onClick={onOpenMountModal}>
-              <Plus size={16} />添加文件夹
-            </button>
+            <>
+              <button className="nav-row text-[var(--accent)]" onClick={onOpenDiscoveryModal}>
+                <Sparkles size={16} />一键收纳本机资料
+              </button>
+              <button className="nav-row text-[var(--ink-muted)]" onClick={onOpenMountModal}>
+                <Plus size={16} />添加文件夹
+              </button>
+            </>
           )}
           {mounts.map((m) => {
             const syncing = scanningMountId === m.id || (m.enabled && isScanningAll)

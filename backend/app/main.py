@@ -23,8 +23,17 @@ from .actions import (
     pick_directory,
     reveal_in_explorer,
 )
-from .config import BASE_DIR, CATEGORY_META, FRONTEND_DIST_DIR, IS_FROZEN, TEXT_PREVIEW_EXTS, THUMB_DIR
+from .config import (
+    BASE_DIR,
+    CATEGORY_META,
+    FRONTEND_DIST_DIR,
+    IS_FROZEN,
+    TEXT_PREVIEW_EXTS,
+    THUMB_DIR,
+    WHOLE_DRIVE_IGNORE_DIRS,
+)
 from .db import Database
+from .discovery import discover_local_sources
 from .local_access import LocalAccessMiddleware
 from .models import (
     ActionRequest,
@@ -34,6 +43,7 @@ from .models import (
     EntrySearch,
     EntryTagsUpdate,
     EntryUpdate,
+    IntakeRequest,
     MirrorExportRequest,
     MountCreate,
     MountUpdate,
@@ -43,6 +53,7 @@ from .models import (
     TagCreate,
 )
 from .office_preview import office_preview
+from .scan_jobs import ScanJobManager
 from .scanner import resolve_exact_duplicates, scan_mount
 from .watcher import WatcherManager
 from .zip_preview import zip_preview
@@ -51,6 +62,7 @@ from .zip_preview import zip_preview
 def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> FastAPI:
     db = Database(db_path=db_path)
     watcher = WatcherManager(db=db)
+    scan_jobs = ScanJobManager(db=db, watcher=watcher)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -58,6 +70,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         if enable_watcher:
             watcher.start()
         yield
+        scan_jobs.shutdown()
         if enable_watcher:
             watcher.stop()
 
@@ -72,6 +85,7 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
 
     app.state.db = db
     app.state.watcher = watcher
+    app.state.scan_jobs = scan_jobs
 
     # ---------- System & Overview ----------
     @app.get("/api/health")
@@ -166,6 +180,39 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
                 results.append({"mount_id": m["id"], "error": str(exc)})
         watcher.sync_mounts()
         return {"results": results}
+
+    # ---------- One-Click Local Discovery & Async Intake ----------
+    @app.get("/api/discovery/local")
+    def api_discovery_local() -> dict[str, Any]:
+        return {
+            "sources": discover_local_sources(db),
+            "default_drive_ignores": list(WHOLE_DRIVE_IGNORE_DIRS),
+            "active_job": scan_jobs.get_current(),
+        }
+
+    @app.post("/api/discovery/intake")
+    def api_discovery_intake(body: IntakeRequest) -> dict[str, Any]:
+        try:
+            return scan_jobs.start_intake(
+                [item.model_dump() for item in body.items],
+                fold_projects=body.fold_projects,
+                use_drive_noise_filter=body.use_drive_noise_filter,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/scan-jobs/current")
+    def api_scan_job_current() -> dict[str, Any]:
+        return {"job": scan_jobs.get_current()}
+
+    @app.post("/api/scan-jobs/{job_id}/cancel")
+    def api_scan_job_cancel(job_id: str) -> dict[str, Any]:
+        job = scan_jobs.cancel(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="未找到对应的扫描任务")
+        return job
 
     # ---------- Entries ----------
     @app.get("/api/entries")

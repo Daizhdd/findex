@@ -37,6 +37,47 @@ DEFAULT_IGNORE_DIRS: set[str] = {
     "Thumbs.db",
 }
 
+# Extra noise & sensitive directories ignored automatically during whole-drive / machine-wide intake
+WHOLE_DRIVE_IGNORE_DIRS: tuple[str, ...] = (
+    "Windows",
+    "Program Files",
+    "Program Files (x86)",
+    "ProgramData",
+    "AppData",
+    "Recovery",
+    "PerfLogs",
+    "MSOCache",
+    "WindowsApps",
+    "WpSystem",
+    "Config.Msi",
+    "OneDriveTemp",
+    "$WinREAgent",
+    "System Volume Information",
+    "$RECYCLE.BIN",
+    "SteamLibrary",
+    "Epic Games",
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "CrashDumps",
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".azure",
+)
+
+SENSITIVE_USER_IGNORE_DIRS: tuple[str, ...] = (
+    "AppData",
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".azure",
+)
+
 # File extensions or prefixes skipped because they are temporary / lock files
 TEMP_FILE_EXTENSIONS: set[str] = {
     ".tmp",
