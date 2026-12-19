@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Star, Undo2, X } from 'lucide-react'
+import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Sparkles, Star, Undo2, X } from 'lucide-react'
 import { api, type BatchReceipt } from './api'
 import { useEntries } from './useEntries'
 import { useMultiSelect } from './hooks/useMultiSelect'
 import { BatchActionBar, type BatchTagMode } from './components/BatchActionBar'
 import { CollectionModal } from './components/CollectionModal'
 import { DetailDrawer } from './components/DetailDrawer'
+import { DiscoveryModal } from './components/DiscoveryModal'
+import type { IntakeRequest, ScanJobStatus } from './components/discoveryTypes'
 import { ActiveFilters, EntryFilterDialog, type EntryFilters } from './components/EntryFilters'
 import { FileGrid } from './components/FileGrid'
 import { FileList } from './components/FileList'
@@ -13,6 +15,7 @@ import { HealthView } from './components/HealthView'
 import { MirrorModal } from './components/MirrorModal'
 import { MountModal } from './components/MountModal'
 import { QuickLookModal } from './components/QuickLookModal'
+import { ScanJobBanner } from './components/ScanJobBanner'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import type { EntryItem, NavSection, OverviewData, SmartCollection } from './types'
@@ -79,6 +82,11 @@ export default function App() {
   const [selectedEntry, setSelectedEntry] = useState<EntryItem | null>(null)
   const [quickLookEntry, setQuickLookEntry] = useState<EntryItem | null>(null)
   const [showMountModal, setShowMountModal] = useState(false)
+  const [showDiscoveryModal, setShowDiscoveryModal] = useState(false)
+  const [scanJob, setScanJob] = useState<ScanJobStatus | null>(null)
+  const [cancellingJob, setCancellingJob] = useState(false)
+  const dismissedJobId = useRef<string | null>(null)
+  const lastJobProgress = useRef<{ id: string; completed: number; status: string } | null>(null)
   const [collectionEditor, setCollectionEditor] = useState<{
     source?: SmartCollection
     duplicate?: boolean
@@ -191,6 +199,85 @@ export default function App() {
     refresh()
     return fetchOverview()
   }, [fetchOverview, refresh])
+
+  useEffect(() => {
+    let active = true
+    api
+      .getCurrentScanJob()
+      .then(({ job }) => {
+        if (!active || !job) return
+        if (job.status === 'running') {
+          dismissedJobId.current = null
+          lastJobProgress.current = { id: job.job_id, completed: job.completed_mounts, status: job.status }
+          setScanJob(job)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!scanJob || scanJob.status !== 'running') return
+    let active = true
+    const pollJob = async () => {
+      try {
+        const { job } = await api.getCurrentScanJob()
+        if (!active) return
+        if (!job) {
+          setScanJob(null)
+          return
+        }
+        const prev = lastJobProgress.current
+        const progressed =
+          !prev ||
+          prev.id !== job.job_id ||
+          prev.completed !== job.completed_mounts ||
+          prev.status !== job.status
+        lastJobProgress.current = { id: job.job_id, completed: job.completed_mounts, status: job.status }
+        setScanJob(job)
+        if (job.status !== 'running') {
+          setCancellingJob(false)
+        }
+        if (progressed && (job.completed_mounts > 0 || job.status !== 'running')) {
+          void refreshAll()
+        }
+      } catch {
+        // Keep polling on transient local hiccups
+      }
+    }
+    const timer = window.setInterval(() => {
+      void pollJob()
+    }, 600)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [scanJob?.job_id, scanJob?.status, refreshAll])
+
+  const handleStartIntake = useCallback(async (req: IntakeRequest) => {
+    const job = await api.startDiscoveryIntake(req)
+    dismissedJobId.current = null
+    setCancellingJob(false)
+    lastJobProgress.current = { id: job.job_id, completed: job.completed_mounts, status: job.status }
+    setScanJob(job)
+    notify(`已启动后台收纳：${job.total_mounts} 个目录正在建立只读索引`)
+    void fetchOverview()
+    return job
+  }, [fetchOverview, notify])
+
+  const handleCancelScanJob = useCallback(async (jobId: string) => {
+    setCancellingJob(true)
+    try {
+      const updated = await api.cancelScanJob(jobId)
+      setScanJob(updated)
+      notify('正在取消后台扫描，已完成目录将保留')
+    } catch (err) {
+      setCancellingJob(false)
+      notify(err instanceof Error ? err.message : '取消扫描失败')
+    }
+  }, [notify])
 
   const handleScanMount = async (mountId: number) => {
     setScanningMountId(mountId)
@@ -371,7 +458,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !showFilters && !showMountModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -477,6 +564,10 @@ export default function App() {
     setMobileNav(false)
     setShowMountModal(true)
   }
+  const openDiscovery = () => {
+    setMobileNav(false)
+    setShowDiscoveryModal(true)
+  }
   const scanning = isScanningAll || scanningMountId !== null
   const hasMounts = (overview?.mounts?.length ?? 0) > 0
   const scanWarnings = overview?.mounts.flatMap((mount) => {
@@ -499,6 +590,7 @@ export default function App() {
             if (nav.type === 'health') setSelectedEntry(null)
           }}
           onOpenMountModal={addMount}
+          onOpenDiscoveryModal={openDiscovery}
           onOpenCollectionModal={(source, duplicate) => {
             setMobileNav(false)
             setCollectionEditor({ source, duplicate })
@@ -546,6 +638,18 @@ export default function App() {
         />
 
         {hasMounts && !health && filtered && <ActiveFilters value={filters} onChange={setFilters} />}
+
+        {scanJob && dismissedJobId.current !== scanJob.job_id && (
+          <ScanJobBanner
+            job={scanJob}
+            cancelling={cancellingJob}
+            onCancel={(jobId) => { void handleCancelScanJob(jobId) }}
+            onDismiss={() => {
+              dismissedJobId.current = scanJob.job_id
+              setScanJob(null)
+            }}
+          />
+        )}
 
         {undo && (
           <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--forest-soft)] px-[var(--gutter)] py-1.5 text-[12.5px] text-[var(--forest)]">
@@ -595,7 +699,7 @@ export default function App() {
                 onRevealEntry={handleRevealEntry}
               />
             ) : !hasMounts ? (
-              <Welcome onMount={addMount} />
+              <Welcome onMount={addMount} onDiscover={openDiscovery} />
             ) : busy && !entries.length ? (
               <Loading label="正在检索档案" />
             ) : listError && !entries.length ? null : !entries.length ? (
@@ -754,6 +858,14 @@ export default function App() {
         />
       )}
 
+      {showDiscoveryModal && (
+        <DiscoveryModal
+          onClose={() => setShowDiscoveryModal(false)}
+          loadDiscovery={api.getLocalDiscovery}
+          onStartIntake={handleStartIntake}
+        />
+      )}
+
       {collectionEditor && (
         <CollectionModal
           {...collectionEditor}
@@ -858,7 +970,7 @@ function Loading({ label }: { label: string }) {
   )
 }
 
-function Welcome({ onMount }: { onMount: () => void }) {
+function Welcome({ onMount, onDiscover }: { onMount: () => void; onDiscover: () => void }) {
   return (
     <div className="flex min-h-full flex-col items-center justify-center py-6 text-center">
       <svg viewBox="0 0 210 146" width="196" aria-hidden="true" className="mb-4 max-h-[22vh]">
@@ -882,12 +994,17 @@ function Welcome({ onMount }: { onMount: () => void }) {
         <path d="m94 98 12-6 12 6-12 6ZM94 104l12 6 12-6" fill="none" stroke="#ffeadb" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
       </svg>
       <h1 className="font-display text-[26px] font-semibold">从一个文件夹开始</h1>
-      <p className="mt-3 max-w-[340px] text-[14px] leading-6 text-[var(--ink-secondary)]">
-        拾序在本机建立索引，自动按文件类型归类。<br />搜索、标星，或按空格快速预览。
+      <p className="mt-3 max-w-[360px] text-[14px] leading-6 text-[var(--ink-secondary)]">
+        拾序在本机建立索引，自动按文件类型归类。<br />一键收纳常用资料，或手动挂载任意文件夹。
       </p>
-      <button className="shell-button primary mt-6 h-10" onClick={onMount}>
-        <FolderPlus size={17} />选择文件夹
-      </button>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+        <button className="shell-button primary h-10" onClick={onDiscover}>
+          <Sparkles size={16} />一键收纳本机资料
+        </button>
+        <button className="shell-button h-10 border border-[var(--border-strong)]" onClick={onMount}>
+          <FolderPlus size={16} />手动选择文件夹
+        </button>
+      </div>
       <p className="mt-4 flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
         <ShieldCheck size={15} className="text-[var(--forest)]" />不会移动或重命名原文件
       </p>

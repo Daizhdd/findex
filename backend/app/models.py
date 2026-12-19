@@ -167,6 +167,20 @@ class PickDirectoryRequest(BaseModel):
     initial_dir: str = ""
 
 
+class IntakeItem(BaseModel):
+    path: str = Field(..., min_length=1, max_length=1000)
+    name: str | None = Field(default=None, max_length=100)
+    kind: Literal["user_folder", "data_drive"] | None = None
+    fold_projects: bool | None = None
+    ignore_patterns: list[str] = Field(default_factory=list, max_length=128)
+
+
+class IntakeRequest(BaseModel):
+    items: list[IntakeItem] = Field(..., min_length=1, max_length=64)
+    fold_projects: bool = True
+    use_drive_noise_filter: bool = True
+
+
 class ScanResult(BaseModel):
     mount_id: int
     scanned_files: int

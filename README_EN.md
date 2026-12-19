@@ -68,6 +68,7 @@ Most automatic file organizers physically move or rename files on disk—which q
 
 ### 1. Zero-Intrusion Indexing, Project Folding & Fast Search
 
+- **One-Click Local Machine Intake (Alongside Manual Mounts)**: Open **一键收纳本机资料** from the sidebar or welcome screen to auto-discover Desktop, Documents, Downloads, Pictures, Videos, Music, OneDrive, and non-system data drives. Automatically detects overlaps with existing mounts, filters out Windows system/cache/sensitive credential folders (`Windows`, `AppData`, `.ssh`, etc.), and runs indexing asynchronously in the background with a live progress banner and safe cancellation.
 - **Grid & List Views**: Use the grid for thumbnails or the list to compare sizes and modification dates. Click any entry to edit tags, star status, or notes. Preferences (theme, view, sort) persist automatically, and results load in pages of 200.
 - **Project Folding**: Automatically detects folders containing markers such as `.git`, `package.json`, `pyproject.toml`, `Cargo.toml`, or `.obsidian` and folds them into single protected items. Turn folding off per mount whenever you want to index internal files.
 - **Pinyin & Multi-Path Search**: Built-in zero-dependency Chinese Pinyin table (4,020 characters + polyphone phrases) supports filename, Pinyin full/initials, path, note, and tag search. Copy selected paths with `Ctrl / Cmd + C`, or paste quoted paths from File Explorer back into search to locate those exact files within the active scope.
@@ -238,6 +239,7 @@ findex/
 - [x] Batch tagging & starring with 60-second `Ctrl + Z` undo and replace confirmation
 - [x] Previewable lossless Windows mirror export (`.lnk` shortcuts / same-drive hardlinks)
 - [x] Standalone portable Windows desktop EXE (Edge WebView2 native window)
+- [x] One-click local machine intake wizard with system-noise filtering and async scan progress bar
 - [ ] System tray residency & optional launch at login
 - [ ] Pluggable AI summaries & auto-tagging (local Ollama / OpenAI-compatible API, see [AI Architecture](./docs/AI_ARCHITECTURE.md))
 
