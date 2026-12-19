@@ -11,6 +11,7 @@ import type {
 } from './types'
 import type { EntryFilters } from './components/entryFiltersModel'
 import type { IntakeRequest, LocalDiscoveryData, ScanJobStatus } from './components/discoveryTypes'
+import type { SyncMode } from './components/MountSyncModeControl'
 
 // The list and full-scope mirror must always use the same search constraints.
 export function entryScope(nav: NavSection, search: string, filters: EntryFilters) {
@@ -114,6 +115,8 @@ export const api = {
     name?: string
     fold_projects?: boolean
     ignore_patterns?: string[]
+    sync_mode?: SyncMode
+    sync_interval_minutes?: number
   }) =>
     request<{ mount: MountItem; scan: ScanResult | null }>('/api/mounts', {
       method: 'POST',
@@ -122,7 +125,14 @@ export const api = {
 
   updateMount: (
     id: number,
-    body: { name?: string; enabled?: boolean; fold_projects?: boolean; ignore_patterns?: string[] },
+    body: {
+      name?: string
+      enabled?: boolean
+      fold_projects?: boolean
+      ignore_patterns?: string[]
+      sync_mode?: SyncMode
+      sync_interval_minutes?: number
+    },
   ) =>
     request<MountItem>(`/api/mounts/${id}`, {
       method: 'PATCH',

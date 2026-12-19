@@ -6,6 +6,7 @@ import {
 import type { NavSection, OverviewData, SmartCollection } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatRelativeTime } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
+import { formatSyncModeShort, MountSyncModeControl, type SyncMode } from './MountSyncModeControl'
 
 interface SidebarProps {
   overview: OverviewData | null
@@ -15,6 +16,7 @@ interface SidebarProps {
   onOpenDiscoveryModal: () => void
   onOpenCollectionModal: (source?: SmartCollection, duplicate?: boolean) => void
   onScanMount: (mountId: number) => void
+  onUpdateMountSync: (mountId: number, mode: SyncMode, intervalMinutes: number) => void
   onDeleteMount: (mountId: number, name: string) => void
   onDeleteCollection: (collectionId: number, name: string) => void
   scanningMountId: number | null
@@ -57,7 +59,7 @@ function sameNav(a: NavSection, b: NavSection) {
 
 export function Sidebar({
   overview, activeNav, onSelectNav, onOpenMountModal, onOpenDiscoveryModal, onOpenCollectionModal,
-  onScanMount, onDeleteMount, onDeleteCollection, scanningMountId, isScanningAll, onDismiss,
+  onScanMount, onUpdateMountSync, onDeleteMount, onDeleteCollection, scanningMountId, isScanningAll, onDismiss,
 }: SidebarProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [actionFor, setActionFor] = useState<string | null>(null)
@@ -178,16 +180,28 @@ export function Sidebar({
           {mounts.map((m) => {
             const syncing = scanningMountId === m.id || (m.enabled && isScanningAll)
             const issue = m.scan_error || watcher?.errors?.[m.id]
+            const mode: SyncMode = m.sync_mode ?? 'realtime'
+            const interval = m.sync_interval_minutes ?? 30
+            const syncHint = formatSyncModeShort(mode, interval)
             return actions('m' + m.id, m.name,
               row({ type: 'mount', mountId: m.id }, m.name,
                 syncing ? <RefreshCw size={16} className="animate-spin" />
                   : <Folder size={17} className={issue ? 'text-[var(--amber)]' : ''} />,
-                undefined, m.path, !m.enabled ? '已停用' : syncing ? '同步中…' : issue ? '同步未完成' : undefined),
+                undefined, m.path, !m.enabled ? '已停用' : syncing ? '同步中…' : issue ? '同步未完成' : syncHint || undefined),
               <>
                 <div className="space-y-1 px-2 py-1.5 text-[11px] text-[var(--ink-muted)]">
                   <p className="break-all select-text">{m.path}</p>
                   <p>{m.file_count} 个文件 · {m.project_count} 个工程 · {formatBytes(m.total_size)}</p>
                   <p>{m.last_scanned_at ? formatRelativeTime(m.last_scanned_at) + '同步' : '尚未完成首次同步'}</p>
+                </div>
+                <div className="my-1 border-y border-[var(--border-subtle)]">
+                  <MountSyncModeControl
+                    variant="compact"
+                    mode={mode}
+                    intervalMinutes={interval}
+                    disabled={scanning || !m.enabled}
+                    onChange={(nextMode, nextInterval) => onUpdateMountSync(m.id, nextMode, nextInterval)}
+                  />
                 </div>
                 <button className="nav-row" onClick={() => onScanMount(m.id)} disabled={scanning || !m.enabled}>
                   <RefreshCw size={14} />重新扫描

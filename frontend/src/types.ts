@@ -1,3 +1,5 @@
+import type { SyncMode } from './components/MountSyncModeControl'
+
 export interface TagItem {
   id: number
   name: string
@@ -13,6 +15,8 @@ export interface MountItem {
   enabled: boolean
   fold_projects: boolean
   ignore_patterns: string[]
+  sync_mode?: SyncMode
+  sync_interval_minutes?: number
   last_scanned_at: number | null
   last_scan_attempt_at: number | null
   scan_error: string
@@ -103,6 +107,8 @@ export interface OverviewStats {
 export interface WatcherStatus {
   running: boolean
   watched_mounts: number
+  interval_mounts?: number
+  manual_mounts?: number
   pending_syncs: number
   events_handled: number
   last_event_at: number | null

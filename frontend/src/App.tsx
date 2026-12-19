@@ -14,6 +14,7 @@ import { FileList } from './components/FileList'
 import { HealthView } from './components/HealthView'
 import { MirrorModal } from './components/MirrorModal'
 import { MountModal } from './components/MountModal'
+import { formatSyncModeLabel, type SyncMode } from './components/MountSyncModeControl'
 import { QuickLookModal } from './components/QuickLookModal'
 import { ScanJobBanner } from './components/ScanJobBanner'
 import { Sidebar } from './components/Sidebar'
@@ -315,6 +316,23 @@ export default function App() {
     }
   }
 
+  const handleUpdateMountSync = async (mountId: number, mode: SyncMode, intervalMinutes: number) => {
+    try {
+      const updated = await api.updateMount(mountId, {
+        sync_mode: mode,
+        sync_interval_minutes: intervalMinutes,
+      })
+      setOverview((current) => current && {
+        ...current,
+        mounts: current.mounts.map((m) => (m.id === mountId ? updated : m)),
+      })
+      notify(`「${updated.name}」已切换为${formatSyncModeLabel(mode, intervalMinutes)}`)
+      void fetchOverview()
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '更新同步方式失败')
+    }
+  }
+
   const handleDeleteMount = async (mountId: number, name: string) => {
     if (!confirm(`确定移除挂载「${name}」吗？\n会清除此目录的索引、星标、标签关联和备注（含失联条目），无法撤销。原文件不受影响。`)) {
       return
@@ -596,6 +614,7 @@ export default function App() {
             setCollectionEditor({ source, duplicate })
           }}
           onScanMount={handleScanMount}
+          onUpdateMountSync={handleUpdateMountSync}
           onDeleteMount={handleDeleteMount}
           onDeleteCollection={handleDeleteCollection}
           scanningMountId={scanningMountId}

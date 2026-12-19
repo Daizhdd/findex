@@ -1,3 +1,5 @@
+import type { SyncMode } from './MountSyncModeControl'
+
 export type DiscoverySourceKind = 'user_folder' | 'data_drive'
 export type DiscoverySourceStatus = 'ready' | 'mounted' | 'covered' | 'contains_mounted'
 
@@ -26,12 +28,16 @@ export interface IntakeItemInput {
   kind?: DiscoverySourceKind
   fold_projects?: boolean
   ignore_patterns?: string[]
+  sync_mode?: SyncMode
+  sync_interval_minutes?: number
 }
 
 export interface IntakeRequest {
   items: IntakeItemInput[]
   fold_projects: boolean
   use_drive_noise_filter: boolean
+  drive_sync_mode?: SyncMode
+  drive_sync_interval_minutes?: number
 }
 
 export type ScanJobState = 'running' | 'completed' | 'cancelled' | 'failed'
