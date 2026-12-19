@@ -40,6 +40,10 @@
   outline: none;
 }
 .fx-look > .fx-panel { max-width: 1120px; height: min(88dvh, 980px); }
+.fx-collection > .fx-panel { max-width: 936px; height: min(780px, 92dvh); }
+@media (max-width: 767px) {
+  .fx-collection > .fx-panel { max-width: 580px; height: 100%; }
+}
 .fx-picker > .fx-panel { max-width: 720px; height: 570px; }
 .fx-form > .fx-panel, .fx-mirror > .fx-panel { max-width: 544px; }
 .fx-inspector { flex: none; width: clamp(340px, 27vw, 394px); height: 100%; border-left: 1px solid var(--border-subtle); }

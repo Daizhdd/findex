@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 
 class MountCreate(BaseModel):
@@ -34,29 +34,38 @@ class EntryTagsUpdate(BaseModel):
     tag_ids: list[int] = Field(default_factory=list)
 
 
-class EntryFilters(BaseModel):
-    exts: str | None = Field(default=None, max_length=1100)
+class FileConstraints(BaseModel):
     min_size: int | None = Field(default=None, ge=0, le=2**53 - 1)
     max_size: int | None = Field(default=None, ge=0, le=2**53 - 1)
-    modified_after: int | None = Field(default=None, ge=-8640000000000, le=8640000000000)
-    modified_before: int | None = Field(default=None, ge=-8640000000000, le=8640000000000)
     has_note: bool | None = None
     has_tags: bool | None = None
+
+    @model_validator(mode="after")
+    def check_sizes(self) -> FileConstraints:
+        if self.min_size is not None and self.max_size is not None and self.min_size > self.max_size:
+            raise ValueError("文件大小下限不能超过上限")
+        return self
+
+
+def _extensions(values: list[str]) -> list[str]:
+    parts = [part.strip().removeprefix(".").lower() for part in values]
+    if len(parts) > 32 or any(not re.fullmatch(r'[^.\s,，/\\:*?"<>|\x00-\x1f\x7f]{1,32}', part) for part in parts):
+        raise ValueError("请输入最多 32 个有效扩展名，每个不超过 32 个字符")
+    return list(dict.fromkeys(parts))
+
+
+class EntryFilters(FileConstraints):
+    exts: str | None = Field(default=None, max_length=1100)
+    modified_after: int | None = Field(default=None, ge=-8640000000000, le=8640000000000)
+    modified_before: int | None = Field(default=None, ge=-8640000000000, le=8640000000000)
 
     @field_validator("exts")
     @classmethod
     def normalize_extensions(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        parts = [part.strip().removeprefix(".").lower() for part in value.split(",")]
-        if len(parts) > 32 or any(not re.fullmatch(r'[^.\s,，/\\:*?"<>|\x00-\x1f\x7f]{1,32}', part) for part in parts):
-            raise ValueError("请输入最多 32 个有效扩展名，每个不超过 32 个字符")
-        return ",".join(dict.fromkeys(parts))
+        return ",".join(_extensions(value.split(","))) if value is not None else None
 
     @model_validator(mode="after")
-    def check_ranges(self) -> EntryFilters:
-        if self.min_size is not None and self.max_size is not None and self.min_size > self.max_size:
-            raise ValueError("文件大小下限不能超过上限")
+    def check_dates(self) -> EntryFilters:
         if (self.modified_after is not None and self.modified_before is not None
                 and self.modified_after >= self.modified_before):
             raise ValueError("修改时间范围无效")
@@ -93,30 +102,43 @@ class BatchTagsRequest(BaseModel):
     mode: Literal["add", "remove", "replace"] = "add"
 
 
-class SmartCollectionRules(BaseModel):
-    categories: list[str] = Field(default_factory=list)
+class SmartCollectionRules(FileConstraints):
+    categories: list[str] = Field(default_factory=list, max_length=64)
     exts: list[str] = Field(default_factory=list)
     name_contains: str = ""
     path_contains: str = ""
-    min_size: int | None = None
-    max_size: int | None = None
-    modified_within_days: int | None = None
+    modified_within_days: int | None = Field(default=None, ge=1, le=100_000_000)
     only_projects: bool | None = None
     only_starred: bool | None = None
-    tag_names: list[str] = Field(default_factory=list)
+    tag_names: list[str] = Field(default_factory=list, max_length=200)
+
+    @field_validator("exts")
+    @classmethod
+    def validate_extensions(cls, values: list[str]) -> list[str]:
+        return ["." + suffix for suffix in _extensions(values)]
+
+    @model_validator(mode="after")
+    def check_tags(self) -> SmartCollectionRules:
+        self.tag_names = list(dict.fromkeys(t.strip() for t in self.tag_names if t.strip()))
+        if self.has_tags is False and self.tag_names:
+            raise ValueError("未打标签与指定标签不能同时使用")
+        return self
+
+
+CollectionName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 
 class SmartCollectionCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=60)
+    name: CollectionName
     icon: str = Field(default="layers", max_length=32)
     description: str = Field(default="", max_length=200)
     rules: SmartCollectionRules = Field(default_factory=SmartCollectionRules)
 
 
 class SmartCollectionUpdate(BaseModel):
-    name: str | None = None
-    icon: str | None = None
-    description: str | None = None
+    name: CollectionName | None = None
+    icon: str | None = Field(default=None, max_length=32)
+    description: str | None = Field(default=None, max_length=200)
     rules: SmartCollectionRules | None = None
 
 

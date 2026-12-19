@@ -60,6 +60,8 @@ Project folding shows subfolders containing markers such as `.git`, `package.jso
 
 Filters combine with keywords, pasted paths, and the current sidebar scope. They persist across folders until you clear them or reload the page. Removing filters keeps the search text. Toolbar mirror exports include matches on every page. Batch exports include only selected items.
 
+**Smart collections** — Create, edit, or duplicate saved rule views from the sidebar. Rules can filter by category, extensions, filename, path, file size range, recent modification days, files or projects, star state, tags, and note state. Live preview evaluates against the entire index—showing total matches and up to 8 most recently modified samples—without applying your active search or temporary filters. Saving updates the active list while keeping current search terms and temporary filters intact. Only rules are stored; original files stay untouched.
+
 ### 2. Spacebar QuickLook Preview (with Static HTML Preview)
 Press **`Space`** on any item to launch a full-size preview overlay and flip through images, audio, video, PDFs, code, or project trees using **`← / →`**. HTML opens as source code. The optional isolated static view displays up to 64 KiB without scripts or external resources.
 

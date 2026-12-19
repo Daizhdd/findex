@@ -1,9 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, ChevronDown, Ellipsis, Folder, FolderPlus, Folders, Library,
-  Plus, RefreshCw, Star, Tag, Trash2, X,
+  Activity, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
+  Pencil, Plus, RefreshCw, Star, Tag, Trash2, X,
 } from 'lucide-react'
-import type { NavSection, OverviewData } from '../types'
+import type { NavSection, OverviewData, SmartCollection } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatRelativeTime } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
 
@@ -12,7 +12,7 @@ interface SidebarProps {
   activeNav: NavSection
   onSelectNav: (nav: NavSection) => void
   onOpenMountModal: () => void
-  onOpenCollectionModal: () => void
+  onOpenCollectionModal: (source?: SmartCollection, duplicate?: boolean) => void
   onScanMount: (mountId: number) => void
   onDeleteMount: (mountId: number, name: string) => void
   onDeleteCollection: (collectionId: number, name: string) => void
@@ -201,19 +201,27 @@ export function Sidebar({
         )}
 
         <Group title="智能合集" action={
-          <button className="shell-icon size-7" title="新建智能合集" aria-label="新建智能合集" onClick={onOpenCollectionModal}>
+          <button className="shell-icon size-7" title="新建智能合集" aria-label="新建智能合集" onClick={() => onOpenCollectionModal()}>
             <Plus size={16} />
           </button>
         }>
           {collections.map((col) => actions('c' + col.id, col.name,
             row({ type: 'collection', collectionId: col.id }, col.name,
               <Folders size={16} />, col.count, col.description || col.name),
-            <button className="nav-row text-[var(--crimson)]" onClick={() => onDeleteCollection(col.id, col.name)}>
-              <Trash2 size={14} />删除合集
-            </button>,
+            <>
+              <button className="nav-row" onClick={() => { setActionFor(null); onOpenCollectionModal(col) }}>
+                <Pencil size={14} />编辑合集
+              </button>
+              <button className="nav-row" onClick={() => { setActionFor(null); onOpenCollectionModal(col, true) }}>
+                <Copy size={14} />复制为新合集
+              </button>
+              <button className="nav-row text-[var(--crimson)]" onClick={() => { setActionFor(null); onDeleteCollection(col.id, col.name) }}>
+                <Trash2 size={14} />删除合集
+              </button>
+            </>,
           ))}
           {overview && !collections.length && (
-            <button className="nav-row text-[var(--ink-muted)]" onClick={onOpenCollectionModal}>
+            <button className="nav-row text-[var(--ink-muted)]" onClick={() => onOpenCollectionModal()}>
               <Plus size={16} />按条件创建
             </button>
           )}
