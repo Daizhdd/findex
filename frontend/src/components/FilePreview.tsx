@@ -8,6 +8,7 @@ import { useEntryPreview } from '../useEntryPreview'
 import type { EntryItem } from '../types'
 import { CATEGORY_STYLE, formatBytes, PROJECT_TYPE_LABELS } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
+import { OfficePreview } from './OfficePreview'
 
 export function FileMark({ entry }: { entry: EntryItem }) {
   const style = CATEGORY_STYLE[entry.category] || CATEGORY_STYLE.other
@@ -60,6 +61,10 @@ function PreviewContent({ entry, compact, onOpen, retry }: PreviewProps & { retr
       <span aria-hidden className="size-3.5 rounded-full border-2 border-[var(--border-strong)] border-t-[var(--accent)] motion-safe:animate-spin" />
       正在加载预览…
     </div>
+  )
+
+  if (preview.kind === 'office' && preview.pages?.length) return (
+    <OfficePreview pages={preview.pages} truncated={preview.truncated} compact={compact} ext={entry.ext} />
   )
 
   if (preview.kind === 'text') return (

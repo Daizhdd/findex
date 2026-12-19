@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react'
 import {
   CopyCheck,
-  FolderOpen,
   HardDrive,
+  LoaderCircle,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react'
 import { api } from '../api'
 import type { ActivityLog, EntryItem, HealthCheckupData } from '../types'
-import { formatBytes, formatRelativeTime, PROJECT_TYPE_LABELS } from '../utils'
+import { formatBytes, formatDateTime, formatRelativeTime, PROJECT_TYPE_LABELS } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
+import { HealthDuplicates } from './HealthDuplicates'
 
 interface HealthViewProps {
   activities: ActivityLog[]
@@ -25,7 +25,11 @@ export function HealthView({
   onSelectEntry,
   onRevealEntry,
 }: HealthViewProps) {
-  const [data, setData] = useState<HealthCheckupData | null>(null)
+  const [report, setReport] = useState<{
+    data: HealthCheckupData
+    version: string | null
+    completedAt: number
+  } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [request, setRequest] = useState({ full: false, version: indexVersion })
@@ -40,7 +44,7 @@ export function HealthView({
     const start = setTimeout(() => {
       api.getHealthCheckup(request.full, signal)
         .then((result) => {
-          if (!signal.aborted) setData(result)
+          if (!signal.aborted) setReport({ data: result, version: request.version, completedAt: Date.now() / 1000 })
         })
         .catch((err) => {
           if (!signal.aborted) setError(err instanceof Error ? err.message : '无法读取体检结果')
@@ -55,8 +59,14 @@ export function HealthView({
     }
   }, [request])
 
-  const reload = (full = false) => setRequest({ full, version: indexVersion })
-  if (error) {
+  const reload = (full = request.full) => setRequest({ full, version: indexVersion })
+  const progress = (
+    <div role="status" className="flex justify-center items-center gap-2 text-[13px] text-[var(--ink-secondary)]">
+      <LoaderCircle className="size-4 shrink-0 animate-spin text-[var(--accent)]" />
+      正在核对{request.full ? '全部' : ''}候选文件，较大的文件可能需要更多时间。
+    </div>
+  )
+  if (!report && error) {
     return (
       <div role="alert" className="py-20 text-center text-[13px] text-[var(--crimson)]">
         体检未完成：{error}
@@ -64,172 +74,113 @@ export function HealthView({
       </div>
     )
   }
-  if (loading || !data) {
-    return (
-      <div role="status" className="py-20 text-center text-[13px] text-[var(--ink-muted)]">
-        正在用 SHA-256 核对{request.full ? '全部' : ''}候选文件，大文件可能需要较长时间...
-      </div>
-    )
-  }
+  if (!report) return <div className="py-20">{progress}</div>
 
+  const { data, completedAt } = report
   const { checked_groups, truncated, skipped_files } = data.duplicate_check
-  const stale = request.version !== indexVersion
-  const maxLargeSize = data?.largest_files?.[0]?.size || 1
+  const stale = report.version !== indexVersion
+  const partial = truncated || skipped_files > 0
+  const maxLargeSize = data.largest_files[0]?.size || 1
 
   return (
-    <div className="space-y-6 max-w-6xl">
-      {/* Top Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 p-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div>
-          <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--forest)] mb-1">
-            <ShieldCheck className="w-4 h-4" />
-            <span>100% 只读诊断 · 绝不擅自删除或移动任何文件</span>
+    <div className="@container space-y-5 max-w-6xl">
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--forest)]">
+              <ShieldCheck size={16} />只读检查
+            </span>
+            <span className={`rounded-md px-2 py-1 text-[12px] font-medium ${partial || stale
+              ? 'bg-[var(--amber-soft)] text-[var(--amber)]' : 'bg-[var(--forest-soft)] text-[var(--forest)]'}`}>
+              {stale ? '索引已更新' : partial ? '部分核验' : '候选核验完成'}
+            </span>
           </div>
-          <h2 className="font-display text-[20px] font-semibold text-[var(--ink-primary)]">
-            无损档案体检报告
-          </h2>
-          <p className="text-[12.5px] text-[var(--ink-muted)] mt-0.5">
-            精准比对内容哈希揪出重复文件，梳理大体积文件分布，并核对已受折叠保护的工程目录。
-          </p>
+          <button onClick={() => reload()} disabled={loading}
+            className="shell-button border border-[var(--border-strong)] bg-[var(--bg-surface)]">
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            {loading ? '核验中' : error ? '重试' : request.full ? '全量复查' : '重新体检'}
+          </button>
         </div>
-        <button
-          onClick={() => reload()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] text-[12.5px] text-[var(--ink-primary)] cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>重新体检</span>
-        </button>
-      </div>
-
-      <div role="status" className="space-y-1 text-[12.5px] text-[var(--ink-secondary)]">
-        <p>本次检查了 {checked_groups} 组候选文件。仅比对索引内非空单文件，不含折叠工程内部。</p>
-        {stale && <p className="text-[var(--amber)]">索引已有更新，请重新体检以查看最新结果。</p>}
-        {truncated && (
-          <p className="text-[var(--amber)]">
-            仅检查了体积最大的 {checked_groups} 组，结果不代表全部目录。
-            <button onClick={() => reload(true)} className="ml-2 cursor-pointer underline">
-              核对全部候选（可能耗时较长）
-            </button>
-          </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--ink-muted)]">
+          <span>{formatDateTime(completedAt)} · 核对 {checked_groups} 组候选</span>
+          <span>仅含索引内非空单文件，不含折叠工程内部。</span>
+        </div>
+        {loading && <div className="py-2">{progress}</div>}
+        {error && <p role="alert" className="text-[13px] text-[var(--crimson)]">核验失败，保留上次报告。{error}</p>}
+        {(partial || stale) && (
+          <div role="status" className="space-y-1 rounded-lg px-3 py-2 text-[12.5px] leading-5 bg-[var(--amber-soft)] text-[var(--amber)]">
+            {stale && <p>请重新核验以查看最新结果。</p>}
+            {truncated && (
+              <p>仅检查了体积最大的 {checked_groups} 组候选。
+                <button disabled={loading} onClick={() => reload(true)} className="font-medium underline underline-offset-2 disabled:opacity-50">
+                  核对全部候选（可能耗时较长）
+                </button>
+              </p>
+            )}
+            {skipped_files > 0 && <p>{skipped_files} 个文件缺少指纹、无法读取或已变化，未计入结果。请同步目录后再试。</p>}
+          </div>
         )}
-        {skipped_files > 0 && (
-          <p className="text-[var(--amber)]">
-            {skipped_files} 个文件缺少指纹、无法读取或已发生变化，未计入结果。请同步目录后再试。
-          </p>
-        )}
-      </div>
+      </header>
 
       {/* Summary Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <div className="grid grid-cols-2 @min-[720px]:grid-cols-3 gap-2 @min-[720px]:gap-4">
+        <div className="col-span-2 @min-[720px]:col-span-1 p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <div className="text-[12px] text-[var(--ink-muted)] flex items-center gap-1.5">
             <CopyCheck className="w-4 h-4 text-[var(--amber)]" />
-            <span>完全重复文件组</span>
+            <span>内容相同的文件</span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="font-mono-num text-[24px] font-semibold text-[var(--ink-primary)]">
-              {data?.duplicate_group_count ?? 0}
+              {data.duplicate_group_count}
             </span>
             <span className="text-[12px] text-[var(--ink-muted)]">
-              组 · 潜在冗余 {formatBytes(data?.total_wasted_size ?? 0)}
+              组 · 潜在冗余 {formatBytes(data.total_wasted_size)}
             </span>
           </div>
         </div>
 
-        <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <div className="text-[12px] text-[var(--ink-muted)] flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-[var(--forest)]" />
-            <span>受保护工程单元</span>
+            <span>受保护工程</span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="font-mono-num text-[24px] font-semibold text-[var(--ink-primary)]">
-              {data?.protected_project_count ?? 0}
+              {data.protected_project_count}
             </span>
             <span className="text-[12px] text-[var(--ink-muted)]">
-              个完整目录免拆散
+              个
             </span>
           </div>
         </div>
 
-        <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <div className="text-[12px] text-[var(--ink-muted)] flex items-center gap-1.5">
             <HardDrive className="w-4 h-4 text-[var(--accent)]" />
             <span>最大单文件</span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono-num text-[24px] font-semibold text-[var(--ink-primary)]">
-              {formatBytes(data?.largest_files?.[0]?.size ?? 0)}
+            <span className="shrink-0 font-mono-num text-[19px] @min-[500px]:text-[24px] font-semibold text-[var(--ink-primary)]">
+              {formatBytes(data.largest_files[0]?.size ?? 0)}
             </span>
-            <span className="text-[12px] text-[var(--ink-muted)] truncate">
-              {data?.largest_files?.[0]?.name || '—'}
+            <span className="hidden @min-[500px]:block text-[12px] text-[var(--ink-muted)] truncate" title={data.largest_files[0]?.name}>
+              {data.largest_files[0]?.name || '—'}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Exact Duplicates */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[14px] font-semibold text-[var(--ink-primary)]">
-            SHA-256 完全重复文件（点击定位后由你自主处理）
-          </h3>
-        </div>
-        {(data?.duplicate_groups?.length ?? 0) === 0 ? (
-          <div className="p-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[13px] text-[var(--ink-muted)] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--forest)]" />
-            <span>本次已核实的文件中未发现内容完全相同的副本。</span>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {data!.duplicate_groups.map((grp) => (
-              <div
-                key={grp.hash}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
-              >
-                <div className="px-4 py-2.5 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[12px]">
-                  <span className="font-medium text-[var(--ink-primary)]">
-                    {grp.count} 份相同副本 · 单份 {formatBytes(grp.size)}
-                  </span>
-                  <span className="font-mono-num text-[var(--amber)] font-medium">
-                    潜在冗余 {formatBytes(grp.wasted_size)}
-                  </span>
-                </div>
-                <div className="divide-y divide-[var(--border-subtle)]">
-                  {grp.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)]/40 transition-colors"
-                    >
-                      <button
-                        onClick={() => onSelectEntry(item)}
-                        className="min-w-0 text-left flex-1 cursor-pointer"
-                      >
-                        <div className="text-[13px] font-medium text-[var(--ink-primary)] truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-[11px] font-mono-num text-[var(--ink-muted)] truncate">
-                          {item.path}
-                        </div>
-                      </button>
-                      <button
-                        onClick={() => onRevealEntry(item)}
-                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] text-[11.5px] text-[var(--ink-secondary)] cursor-pointer"
-                      >
-                        <FolderOpen className="w-3 h-3" />
-                        <span>定位</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      <HealthDuplicates
+        groups={data.duplicate_groups}
+        coverage={data.duplicate_check}
+        completedAt={completedAt}
+        stale={stale}
+        onSelectEntry={onSelectEntry}
+        onRevealEntry={onRevealEntry}
+      />
 
       {/* Two-Column: Largest Files & Protected Projects */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 @min-[720px]:grid-cols-2 gap-5">
         <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
           <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
             <h3 className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
@@ -238,7 +189,8 @@ export function HealthView({
             <span className="text-[11px] text-[var(--ink-muted)]">仅统计散落单文件</span>
           </div>
           <div className="divide-y divide-[var(--border-subtle)] max-h-[380px] overflow-y-auto">
-            {(data?.largest_files || []).map((f) => {
+            {!data.largest_files.length && <p className="p-4 text-[12.5px] text-[var(--ink-muted)]">暂无可显示的单文件</p>}
+            {data.largest_files.map((f) => {
               const pct = Math.max(4, Math.round((f.size / maxLargeSize) * 100))
               return (
                 <button
@@ -270,16 +222,16 @@ export function HealthView({
         <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden flex flex-col">
           <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
             <h3 className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
-              受保护工程 & 最近同步动态
+              受保护工程与同步记录
             </h3>
           </div>
           <div className="divide-y divide-[var(--border-subtle)] max-h-[200px] overflow-y-auto">
-            {(data?.protected_projects || []).length === 0 ? (
+            {data.protected_projects.length === 0 ? (
               <div className="p-4 text-[12.5px] text-[var(--ink-muted)]">
                 暂未检测到独立工程目录
               </div>
             ) : (
-              (data?.protected_projects || []).map((p) => (
+              data.protected_projects.map((p) => (
                 <button
                   key={p.id}
                   onClick={() => onSelectEntry(p)}
@@ -300,10 +252,14 @@ export function HealthView({
               ))
             )}
           </div>
+          {data.protected_projects.length < data.protected_project_count && (
+            <p className="px-4 py-2 text-[12px] text-[var(--ink-muted)]">仅展示体积最大的 {data.protected_projects.length} 个工程</p>
+          )}
           <div className="px-4 py-2 bg-[var(--bg-canvas)] border-y border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
             最近索引与实时监听日志
           </div>
           <div className="divide-y divide-[var(--border-subtle)] max-h-[150px] overflow-y-auto flex-1">
+            {!activities.length && <p className="p-4 text-[12.5px] text-[var(--ink-muted)]">暂无同步记录</p>}
             {activities.slice(0, 8).map((act) => (
               <div key={act.id} className="px-4 py-2 flex items-center justify-between gap-2 text-[12px]">
                 <span className="text-[var(--ink-secondary)] truncate">{act.message}</span>

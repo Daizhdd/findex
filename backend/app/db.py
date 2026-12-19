@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
 import threading
 import time
@@ -10,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from weakref import WeakValueDictionary
 
+from .batch_undo import BatchField, BatchUndo, UNDO_SECONDS, snapshot
 from .config import DB_PATH, DEFAULT_SMART_COLLECTIONS
 from .pinyin import build_search_pinyin, normalize_query_tokens, to_pinyin_abbr, to_pinyin_full
 
@@ -114,6 +117,7 @@ class Database:
         self.db_path = db_path or DB_PATH
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._batch_undo: BatchUndo | None = None
         self._scan_locks: WeakValueDictionary[int, threading.RLock] = WeakValueDictionary()
         self.init_db()
 
@@ -125,6 +129,8 @@ class Database:
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
+            if self._batch_undo and time.monotonic() >= self._batch_undo.expires:
+                self._batch_undo = None
             conn = sqlite3.connect(str(self.db_path), timeout=30.0)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON;")
@@ -515,13 +521,47 @@ class Database:
         by_id = {item["id"]: item for item in attached}
         return [by_id[eid] for eid in unique_ids if eid in by_id]
 
-    def batch_update_starred(self, entry_ids: list[int], starred: bool) -> int:
+    @contextmanager
+    def _batch_write(
+        self, ids: list[int], field: BatchField, receipt: dict[str, Any] | None
+    ) -> Iterator[sqlite3.Connection]:
+        # Publish the receipt only after commit, still under the writer lock.
+        with self._lock:
+            with self.connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                before = snapshot(conn, ids, field) if receipt is not None else {}
+                yield conn
+                undo = BatchUndo.capture(conn, field, before) if before else None
+            self._batch_undo = undo if undo and undo.changes else None
+            if receipt is not None:
+                receipt.update(
+                    changed=len(undo.changes) if undo else 0,
+                    undo_token=self._batch_undo.token if self._batch_undo else None,
+                    undo_seconds=UNDO_SECONDS,
+                )
+
+    def undo_batch(self, token: str) -> tuple[int, int]:
+        with self._lock:
+            undo = self._batch_undo
+            if undo and time.monotonic() >= undo.expires:
+                self._batch_undo = undo = None
+            if not undo or token != undo.token:
+                raise ValueError("撤销已过期或已被新的批量操作替代")
+            with self.connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                restored = undo.restore(conn)
+            self._batch_undo = None
+        self.log_activity("batch_undo", f"撤销批量操作，已恢复 {restored} 项")
+        return restored, len(undo.changes) - restored
+
+    def batch_update_starred(
+        self, entry_ids: list[int], starred: bool, *, receipt: dict[str, Any] | None = None
+    ) -> int:
         unique_ids = list(dict.fromkeys(int(i) for i in entry_ids))
         if not unique_ids:
             return 0
         updated = 0
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._batch_write(unique_ids, "starred", receipt) as conn:
             for i in range(0, len(unique_ids), 500):
                 chunk = unique_ids[i : i + 500]
                 ph = ",".join("?" for _ in chunk)
@@ -535,7 +575,8 @@ class Database:
         return updated
 
     def batch_update_tags(
-        self, entry_ids: list[int], tag_ids: list[int], mode: str = "add"
+        self, entry_ids: list[int], tag_ids: list[int], mode: str = "add",
+        *, receipt: dict[str, Any] | None = None,
     ) -> int:
         unique_eids = list(dict.fromkeys(int(i) for i in entry_ids))
         unique_tids = list(dict.fromkeys(int(i) for i in tag_ids))
@@ -544,8 +585,7 @@ class Database:
         if mode not in ("add", "remove", "replace"):
             raise ValueError(f"Unsupported batch tag mode: {mode}")
 
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._batch_write(unique_eids, "tags", receipt) as conn:
             valid_eids: list[int] = []
             for i in range(0, len(unique_eids), 500):
                 chunk = unique_eids[i : i + 500]
@@ -567,6 +607,8 @@ class Database:
                     ).fetchall()
                     valid_tids.extend(int(r["id"]) for r in rows)
 
+            if receipt is not None and len(valid_tids) != len(unique_tids):
+                raise ValueError("部分标签已失效，请刷新后重新选择")
             if mode == "replace":
                 if unique_tids and not valid_tids:
                     raise ValueError("指定的标签不存在或已被删除")
@@ -581,7 +623,7 @@ class Database:
                         )
                     conn.executemany(
                         "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'manual')",
-                        [(eid, tid) for eid in valid_eids for tid in valid_tids],
+                        ((eid, tid) for eid in valid_eids for tid in valid_tids),
                     )
                 else:
                     for i in range(0, len(valid_eids), 500):
@@ -592,13 +634,13 @@ class Database:
                 if valid_tids:
                     conn.executemany(
                         "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'manual')",
-                        [(eid, tid) for eid in valid_eids for tid in valid_tids],
+                        ((eid, tid) for eid in valid_eids for tid in valid_tids),
                     )
             elif mode == "remove":
                 if valid_tids:
                     conn.executemany(
                         "DELETE FROM entry_tags WHERE entry_id = ? AND tag_id = ?",
-                        [(eid, tid) for eid in valid_eids for tid in valid_tids],
+                        ((eid, tid) for eid in valid_eids for tid in valid_tids),
                     )
 
         mode_label = {"add": "批量追加标签", "remove": "批量移除标签", "replace": "批量覆盖标签"}[mode]
@@ -672,7 +714,18 @@ class Database:
         if q.strip():
             term = q.strip()
             has_path_or_literal_special = any(ch in term for ch in ("/", "\\", "%", "_", "!", ":"))
-            if has_path_or_literal_special:
+            # Explorer's "Copy as path" quotes each filename. A single-line
+            # search box may collapse the newlines between adjacent quoted paths.
+            quoted = re.findall(r'"([^"]+)"', term) if term.startswith('"') else []
+            if (quoted and re.fullmatch(r'(?:"[^"]+"\s*)+', term)
+                    and all(re.match(r'^(?:[A-Za-z]:[\\/]|/|\\\\)', path) for path in quoted)):
+                paths = list(dict.fromkeys(p.replace("\\", "/") for p in quoted))
+                column = "REPLACE(e.path, char(92), '/') COLLATE NOCASE" if os.name == "nt" else "e.path"
+                where.append(f"{column} IN (SELECT value FROM json_each(?))")
+                params.append(json.dumps(paths, ensure_ascii=False))
+            elif len(term) > 8192:
+                raise ValueError("搜索内容过长，请缩短关键词或逐行粘贴带双引号的完整路径")
+            elif has_path_or_literal_special:
                 like = literal_pattern(term)
                 path = term.replace("\\", "/")
                 # Relative paths are already slash-normalized. Also accept pasted
@@ -691,7 +744,9 @@ class Database:
                 )
                 params.extend([like, literal_pattern(path), like, like])
             else:
-                tokens = normalize_query_tokens(term)
+                tokens = list(dict.fromkeys(normalize_query_tokens(term)))
+                if len(tokens) > 64:
+                    raise ValueError("搜索关键词过多，请减少到 64 个以内")
                 with self.connect() as conn:
                     all_tag_rows = conn.execute("SELECT id, name FROM tags").fetchall()
                 tag_py_cache = [

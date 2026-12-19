@@ -28,6 +28,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
+export interface BatchReceipt {
+  updated: number
+  changed: number
+  undo_token: string | null
+  undo_seconds: number
+}
+
+type EntryPage = { items: EntryItem[]; total: number; limit: number; offset: number }
+
 export const api = {
   getOverview: (signal?: AbortSignal) => request<OverviewData>('/api/overview', { signal }),
 
@@ -41,10 +50,13 @@ export const api = {
         qs.set(k, String(v))
       }
     })
-    return request<{ items: EntryItem[]; total: number; limit: number; offset: number }>(
-      `/api/entries?${qs.toString()}`,
-      { signal },
-    )
+    // Keep long searches and Explorer path lists out of request URLs.
+    if (qs.get('q')?.startsWith('"') || qs.toString().length > 1800) {
+      return request<EntryPage>('/api/entries/search', {
+        method: 'POST', body: JSON.stringify(params), signal,
+      })
+    }
+    return request<EntryPage>(`/api/entries?${qs}`, { signal })
   },
 
   getEntry: (id: number) => request<EntryItem>(`/api/entries/${id}`),
@@ -64,15 +76,21 @@ export const api = {
     }),
 
   batchStar: (entry_ids: number[], starred: boolean) =>
-    request<{ ok: boolean; updated: number; starred: boolean }>('/api/entries/batch/star', {
+    request<BatchReceipt>('/api/entries/batch/star', {
       method: 'POST',
-      body: JSON.stringify({ entry_ids, starred }),
+      body: JSON.stringify({ entry_ids, starred, with_undo: true }),
     }),
 
   batchTags: (entry_ids: number[], tag_ids: number[], mode: 'add' | 'remove' | 'replace') =>
-    request<{ ok: boolean; updated: number; mode: string }>('/api/entries/batch/tags', {
+    request<BatchReceipt>('/api/entries/batch/tags', {
       method: 'POST',
-      body: JSON.stringify({ entry_ids, tag_ids, mode }),
+      body: JSON.stringify({ entry_ids, tag_ids, mode, with_undo: true }),
+    }),
+
+  undoBatch: (token: string) =>
+    request<{ restored: number; skipped: number }>('/api/entries/batch/undo', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
     }),
 
   createMount: (body: {

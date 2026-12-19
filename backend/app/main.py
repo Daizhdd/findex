@@ -6,7 +6,7 @@ import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -29,6 +29,8 @@ from .models import (
     ActionRequest,
     BatchStarRequest,
     BatchTagsRequest,
+    BatchUndoRequest,
+    EntrySearch,
     EntryTagsUpdate,
     EntryUpdate,
     MirrorExportRequest,
@@ -39,6 +41,7 @@ from .models import (
     SmartCollectionUpdate,
     TagCreate,
 )
+from .office_preview import office_preview
 from .scanner import resolve_exact_duplicates, scan_mount
 from .watcher import WatcherManager
 from .zip_preview import zip_preview
@@ -165,50 +168,45 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
 
     # ---------- Entries ----------
     @app.get("/api/entries")
-    def api_list_entries(
-        q: str = "",
-        category: str | None = None,
-        mount_id: int | None = None,
-        tag_id: int | None = None,
-        collection_id: int | None = None,
-        starred: bool | None = None,
-        sort_by: str = Query(default="mtime", pattern="^(mtime|size|name|category)$"),
-        sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
-        limit: int = Query(default=120, ge=1, le=500),
-        offset: int = Query(default=0, ge=0),
-    ) -> dict[str, Any]:
+    def api_list_entries(params: Annotated[EntrySearch, Query()]) -> dict[str, Any]:
+        return api_search_entries(params)
+
+    @app.post("/api/entries/search")
+    def api_search_entries(params: EntrySearch) -> dict[str, Any]:
         rules = None
-        if collection_id is not None:
-            col = db.get_collection(collection_id)
+        if params.collection_id is not None:
+            col = db.get_collection(params.collection_id)
             if not col:
                 raise HTTPException(status_code=404, detail="智能合集不存在")
             rules = col["rules"]
-        items, total = db.query_entries(
-            q=q,
-            category=category,
-            mount_id=mount_id,
-            tag_id=tag_id,
-            starred=starred,
-            rules=rules,
-            sort_by=sort_by,
-            sort_dir=sort_dir,
-            limit=limit,
-            offset=offset,
-        )
-        return {"items": items, "total": total, "limit": limit, "offset": offset}
+        try:
+            items, total = db.query_entries(rules=rules, **params.model_dump(exclude={"collection_id"}))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"items": items, "total": total, "limit": params.limit, "offset": params.offset}
 
     @app.post("/api/entries/batch/star")
     def api_batch_star(body: BatchStarRequest) -> dict[str, Any]:
-        updated = db.batch_update_starred(body.entry_ids, body.starred)
-        return {"ok": True, "updated": updated, "starred": body.starred}
+        receipt = {} if body.with_undo else None
+        updated = db.batch_update_starred(body.entry_ids, body.starred, receipt=receipt)
+        return {"ok": True, "updated": updated, "starred": body.starred, **(receipt or {})}
 
     @app.post("/api/entries/batch/tags")
     def api_batch_tags(body: BatchTagsRequest) -> dict[str, Any]:
+        receipt = {} if body.with_undo else None
         try:
-            updated = db.batch_update_tags(body.entry_ids, body.tag_ids, mode=body.mode)
+            updated = db.batch_update_tags(body.entry_ids, body.tag_ids, mode=body.mode, receipt=receipt)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"ok": True, "updated": updated, "mode": body.mode}
+        return {"ok": True, "updated": updated, "mode": body.mode, **(receipt or {})}
+
+    @app.post("/api/entries/batch/undo")
+    def api_batch_undo(body: BatchUndoRequest) -> dict[str, Any]:
+        try:
+            restored, skipped = db.undo_batch(body.token)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True, "restored": restored, "skipped": skipped}
 
     @app.get("/api/entries/{entry_id}")
     def api_get_entry(entry_id: int) -> dict[str, Any]:
@@ -316,6 +314,8 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             return {"kind": "video", "url": f"/api/entries/{entry_id}/raw"}
         if ext == ".pdf":
             return {"kind": "pdf", "url": f"/api/entries/{entry_id}/raw"}
+        if ext in {".docx", ".xlsx", ".pptx"}:
+            return office_preview(target)
         if ext in TEXT_PREVIEW_EXTS:
             try:
                 import codecs

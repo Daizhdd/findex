@@ -40,6 +40,42 @@ def test_search_literal_characters_and_pasted_paths(tmp_path: Path, client: Test
         assert res.json()["total"] == 1
 
 
+def test_explorer_quoted_paths_match_only_requested_files(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "报价 2026"
+    root.mkdir()
+    a, b = root / "预算_50%.txt", root / "会议 记录.txt"
+    for file in (a, b, root / (a.name + ".bak"), root / "其他.txt"):
+        file.write_bytes(b"x")
+    mount(client, root)
+    for separator in ("\r\n", " ", ""):
+        query = f'"{a}"{separator}"{b.as_posix()}"{separator}"{a}"'
+        result = client.get("/api/entries", params={"q": query}).json()
+        assert result["total"] == 2
+        assert {row["name"] for row in result["items"]} == {a.name, b.name}
+    result = client.get("/api/entries", params={"q": f'"{a}"'}).json()
+    assert [row["name"] for row in result["items"]] == [a.name]
+
+
+def test_path_list_body_preserves_paging_and_filters(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "多路径"
+    root.mkdir()
+    a, b = root / "first.txt", root / "second.txt"
+    for file in (a, b, root / "omitted.txt"):
+        file.write_bytes(b"sample")
+    mount_id = mount(client, root)
+    paths = [a, b, a, *(root / f"未索引的文件 {i}.txt" for i in range(700))]
+    body = {"q": "\r\n".join(f'"{p}"' for p in paths), "limit": 1, "offset": 1,
+            "mount_id": mount_id, "sort_by": "name", "sort_dir": "asc"}
+    endpoint = "/api/entries/search"
+    result = client.post(endpoint, json=body).json()
+    assert result["total"] == 2 and result["items"][0]["name"] == b.name
+    assert client.post(endpoint, json={**body, "starred": True}).json()["total"] == 0
+    for bad in ({"limit": 501}, {"offset": -1}, {"sort_by": "invalid"}):
+        assert client.post(endpoint, json=bad).status_code == 422
+        assert client.get("/api/entries", params=bad).status_code == 422
+    assert client.post(endpoint, json={"q": " ".join(map(str, range(1000)))}).status_code == 400
+
+
 def test_stable_paging_with_tied_sizes(tmp_path: Path, client: TestClient) -> None:
     root = tmp_path / "files"
     root.mkdir()
