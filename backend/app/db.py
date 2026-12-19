@@ -11,6 +11,7 @@ from typing import Any, Iterator
 from weakref import WeakValueDictionary
 
 from .config import DB_PATH, DEFAULT_SMART_COLLECTIONS
+from .pinyin import build_search_pinyin, normalize_query_tokens, to_pinyin_abbr, to_pinyin_full
 
 
 SCHEMA_SQL = """
@@ -50,6 +51,8 @@ CREATE TABLE IF NOT EXISTS entries (
     full_hash TEXT NOT NULL DEFAULT '',
     starred INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
+    pinyin_full TEXT NOT NULL DEFAULT '',
+    pinyin_abbr TEXT NOT NULL DEFAULT '',
     indexed_at REAL NOT NULL,
     FOREIGN KEY (mount_id) REFERENCES mounts(id) ON DELETE CASCADE
 );
@@ -125,6 +128,10 @@ class Database:
             conn = sqlite3.connect(str(self.db_path), timeout=30.0)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA busy_timeout = 5000;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
+            conn.execute("PRAGMA cache_size = -32768;")
+            conn.execute("PRAGMA temp_store = MEMORY;")
             try:
                 yield conn
                 conn.commit()
@@ -139,8 +146,17 @@ class Database:
             conn.executescript(SCHEMA_SQL)
             # In-place, idempotent migration for existing v0.1 indexes.
             conn.execute("BEGIN IMMEDIATE")
+            added_entry_col = False
             for table, changes in (
-                ("entries", {"missing_since": "REAL", "file_key": "TEXT NOT NULL DEFAULT ''"}),
+                (
+                    "entries",
+                    {
+                        "missing_since": "REAL",
+                        "file_key": "TEXT NOT NULL DEFAULT ''",
+                        "pinyin_full": "TEXT NOT NULL DEFAULT ''",
+                        "pinyin_abbr": "TEXT NOT NULL DEFAULT ''",
+                    },
+                ),
                 ("mounts", {
                     "last_scan_attempt_at": "REAL",
                     "scan_error_count": "INTEGER NOT NULL DEFAULT 0",
@@ -151,10 +167,26 @@ class Database:
                 for column, definition in changes.items():
                     if column not in columns:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                        if table == "entries":
+                            added_entry_col = True
+            if added_entry_col:
+                conn.execute("DROP VIEW IF EXISTS active_entries")
             conn.execute(
                 "CREATE VIEW IF NOT EXISTS active_entries AS "
                 "SELECT * FROM entries WHERE missing_since IS NULL"
             )
+            # Backfill pinyin columns for legacy rows that do not have them yet.
+            stale_py = conn.execute(
+                "SELECT id, name, rel_path, note FROM entries WHERE pinyin_full = '' AND name != ''"
+            ).fetchall()
+            if stale_py:
+                conn.executemany(
+                    "UPDATE entries SET pinyin_full = ?, pinyin_abbr = ? WHERE id = ?",
+                    [
+                        (*build_search_pinyin(r["name"], r["rel_path"], r["note"]), r["id"])
+                        for r in stale_py
+                    ],
+                )
             # Seed default smart collections if empty
             row = conn.execute("SELECT COUNT(*) AS cnt FROM smart_collections").fetchone()
             if row and row["cnt"] == 0:
@@ -305,7 +337,7 @@ class Database:
             conn.execute("BEGIN IMMEDIATE")
             existing = {
                 row["path"]: row for row in conn.execute(
-                    "SELECT id, path, file_key, quick_hash, missing_since FROM entries WHERE mount_id = ?",
+                    "SELECT id, path, file_key, quick_hash, missing_since, note FROM entries WHERE mount_id = ?",
                     (mount_id,),
                 )
             }
@@ -320,17 +352,23 @@ class Database:
             }
             for rec in records:
                 old = moved.get(rec.get("file_key"))
+                note_val = ""
                 if old and rec["path"] not in existing and old["quick_hash"] == rec["quick_hash"]:
                     conn.execute("UPDATE entries SET path = ? WHERE id = ?", (rec["path"], old["id"]))
+                    note_val = str(old["note"] or "")
                     del existing[old["path"]]
+                elif rec["path"] in existing:
+                    note_val = str(existing[rec["path"]]["note"] or "")
+                py_full, py_abbr = build_search_pinyin(rec["name"], rec["rel_path"], note_val)
                 cur = conn.execute(
                     """
                     INSERT INTO entries (
                         mount_id, path, rel_path, parent_dir, name, ext,
                         is_project, project_type, project_file_count,
-                        category, size, mtime, ctime, quick_hash, indexed_at, file_key
+                        category, size, mtime, ctime, quick_hash,
+                        pinyin_full, pinyin_abbr, indexed_at, file_key
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(path) DO UPDATE SET
                         missing_since = NULL,
                         file_key = excluded.file_key,
@@ -353,6 +391,8 @@ class Database:
                             THEN ''
                             ELSE entries.full_hash
                         END,
+                        pinyin_full = excluded.pinyin_full,
+                        pinyin_abbr = excluded.pinyin_abbr,
                         indexed_at = excluded.indexed_at
                     WHERE entries.mount_id = excluded.mount_id
                     """,
@@ -371,6 +411,8 @@ class Database:
                         float(rec["mtime"]),
                         float(rec["ctime"]),
                         rec.get("quick_hash", ""),
+                        py_full,
+                        py_abbr,
                         now,
                         rec.get("file_key", ""),
                     ),
@@ -420,32 +462,148 @@ class Database:
         if not entries:
             return entries
         ids = [e["id"] for e in entries]
-        placeholders = ",".join("?" for _ in ids)
-        rows = conn.execute(
-            f"""
-            SELECT et.entry_id, t.id, t.name, t.color, et.source
-            FROM entry_tags et
-            JOIN tags t ON t.id = et.tag_id
-            WHERE et.entry_id IN ({placeholders})
-            ORDER BY t.name ASC
-            """,
-            ids,
-        ).fetchall()
         tag_map: dict[int, list[dict[str, Any]]] = {}
-        for r in rows:
-            tag_map.setdefault(r["entry_id"], []).append(
-                {
-                    "id": r["id"],
-                    "name": r["name"],
-                    "color": r["color"],
-                    "source": r["source"],
-                }
-            )
+        chunk_size = 500
+        for i in range(0, len(ids), chunk_size):
+            chunk = ids[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                SELECT et.entry_id, t.id, t.name, t.color, et.source
+                FROM entry_tags et
+                JOIN tags t ON t.id = et.tag_id
+                WHERE et.entry_id IN ({placeholders})
+                ORDER BY t.name ASC
+                """,
+                chunk,
+            ).fetchall()
+            for r in rows:
+                tag_map.setdefault(r["entry_id"], []).append(
+                    {
+                        "id": r["id"],
+                        "name": r["name"],
+                        "color": r["color"],
+                        "source": r["source"],
+                    }
+                )
         for e in entries:
             e["is_project"] = bool(e["is_project"])
             e["starred"] = bool(e["starred"])
             e["tags"] = tag_map.get(e["id"], [])
         return entries
+
+    def get_entries_by_ids(self, entry_ids: list[int]) -> list[dict[str, Any]]:
+        unique_ids = list(dict.fromkeys(int(i) for i in entry_ids))
+        if not unique_ids:
+            return []
+        rows_all: list[dict[str, Any]] = []
+        with self.connect() as conn:
+            for i in range(0, len(unique_ids), 500):
+                chunk = unique_ids[i : i + 500]
+                ph = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"""
+                    SELECT e.*, m.name AS mount_name, m.path AS mount_path
+                    FROM active_entries e
+                    JOIN mounts m ON m.id = e.mount_id
+                    WHERE m.enabled = 1 AND e.id IN ({ph})
+                    """,
+                    chunk,
+                ).fetchall()
+                rows_all.extend(dict(r) for r in rows)
+            attached = self._attach_tags(conn, rows_all)
+        by_id = {item["id"]: item for item in attached}
+        return [by_id[eid] for eid in unique_ids if eid in by_id]
+
+    def batch_update_starred(self, entry_ids: list[int], starred: bool) -> int:
+        unique_ids = list(dict.fromkeys(int(i) for i in entry_ids))
+        if not unique_ids:
+            return 0
+        updated = 0
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for i in range(0, len(unique_ids), 500):
+                chunk = unique_ids[i : i + 500]
+                ph = ",".join("?" for _ in chunk)
+                cur = conn.execute(
+                    f"UPDATE entries SET starred = ? WHERE id IN ({ph}) AND missing_since IS NULL",
+                    [int(starred), *chunk],
+                )
+                updated += cur.rowcount
+        action_label = "批量星标收藏" if starred else "批量取消星标"
+        self.log_activity("batch_star", f"{action_label} {updated} 项条目")
+        return updated
+
+    def batch_update_tags(
+        self, entry_ids: list[int], tag_ids: list[int], mode: str = "add"
+    ) -> int:
+        unique_eids = list(dict.fromkeys(int(i) for i in entry_ids))
+        unique_tids = list(dict.fromkeys(int(i) for i in tag_ids))
+        if not unique_eids:
+            return 0
+        if mode not in ("add", "remove", "replace"):
+            raise ValueError(f"Unsupported batch tag mode: {mode}")
+
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            valid_eids: list[int] = []
+            for i in range(0, len(unique_eids), 500):
+                chunk = unique_eids[i : i + 500]
+                ph = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT id FROM active_entries WHERE id IN ({ph})", chunk
+                ).fetchall()
+                valid_eids.extend(int(r["id"]) for r in rows)
+            if not valid_eids:
+                return 0
+
+            valid_tids: list[int] = []
+            if unique_tids:
+                for i in range(0, len(unique_tids), 500):
+                    chunk = unique_tids[i : i + 500]
+                    ph = ",".join("?" for _ in chunk)
+                    rows = conn.execute(
+                        f"SELECT id FROM tags WHERE id IN ({ph})", chunk
+                    ).fetchall()
+                    valid_tids.extend(int(r["id"]) for r in rows)
+
+            if mode == "replace":
+                if unique_tids and not valid_tids:
+                    raise ValueError("指定的标签不存在或已被删除")
+                if valid_tids:
+                    t_ph = ",".join("?" for _ in valid_tids)
+                    for i in range(0, len(valid_eids), 400):
+                        chunk = valid_eids[i : i + 400]
+                        e_ph = ",".join("?" for _ in chunk)
+                        conn.execute(
+                            f"DELETE FROM entry_tags WHERE entry_id IN ({e_ph}) AND tag_id NOT IN ({t_ph})",
+                            [*chunk, *valid_tids],
+                        )
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'manual')",
+                        [(eid, tid) for eid in valid_eids for tid in valid_tids],
+                    )
+                else:
+                    for i in range(0, len(valid_eids), 500):
+                        chunk = valid_eids[i : i + 500]
+                        ph = ",".join("?" for _ in chunk)
+                        conn.execute(f"DELETE FROM entry_tags WHERE entry_id IN ({ph})", chunk)
+            elif mode == "add":
+                if valid_tids:
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'manual')",
+                        [(eid, tid) for eid in valid_eids for tid in valid_tids],
+                    )
+            elif mode == "remove":
+                if valid_tids:
+                    conn.executemany(
+                        "DELETE FROM entry_tags WHERE entry_id = ? AND tag_id = ?",
+                        [(eid, tid) for eid in valid_eids for tid in valid_tids],
+                    )
+
+        mode_label = {"add": "批量追加标签", "remove": "批量移除标签", "replace": "批量覆盖标签"}[mode]
+        self.log_activity("batch_tags", f"{mode_label}：影响 {len(valid_eids)} 项条目")
+        return len(valid_eids)
 
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         with self.connect() as conn:
@@ -472,8 +630,18 @@ class Database:
         if note is not None:
             fields["note"] = note
         if fields:
-            sets = ", ".join(f"{k} = ?" for k in fields)
             with self.connect() as conn:
+                if note is not None:
+                    row = conn.execute(
+                        "SELECT name, rel_path FROM active_entries WHERE id = ?", (entry_id,)
+                    ).fetchone()
+                    if row:
+                        py_full, py_abbr = build_search_pinyin(
+                            row["name"], row["rel_path"], note
+                        )
+                        fields["pinyin_full"] = py_full
+                        fields["pinyin_abbr"] = py_abbr
+                sets = ", ".join(f"{k} = ?" for k in fields)
                 conn.execute(
                     f"UPDATE entries SET {sets} WHERE id = ? AND missing_since IS NULL",
                     list(fields.values()) + [entry_id],
@@ -503,23 +671,79 @@ class Database:
 
         if q.strip():
             term = q.strip()
-            like = literal_pattern(term)
-            path = term.replace("\\", "/")
-            # Relative paths are already slash-normalized. Also accept pasted
-            # absolute paths without matching the mount prefix for every word.
-            path_column = "REPLACE(e.path, char(92), '/')" if "/" in path else "e.rel_path"
-            where.append(
-                f"""(
-                    e.name LIKE ? ESCAPE '!' OR {path_column} LIKE ? ESCAPE '!'
-                    OR e.note LIKE ? ESCAPE '!'
-                    OR EXISTS (
-                        SELECT 1 FROM entry_tags et2
-                        JOIN tags t2 ON t2.id = et2.tag_id
-                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
-                    )
-                )"""
-            )
-            params.extend([like, literal_pattern(path), like, like])
+            has_path_or_literal_special = any(ch in term for ch in ("/", "\\", "%", "_", "!", ":"))
+            if has_path_or_literal_special:
+                like = literal_pattern(term)
+                path = term.replace("\\", "/")
+                # Relative paths are already slash-normalized. Also accept pasted
+                # absolute paths without matching the mount prefix for every word.
+                path_column = "REPLACE(e.path, char(92), '/')" if "/" in path else "e.rel_path"
+                where.append(
+                    f"""(
+                        e.name LIKE ? ESCAPE '!' OR {path_column} LIKE ? ESCAPE '!'
+                        OR e.note LIKE ? ESCAPE '!'
+                        OR EXISTS (
+                            SELECT 1 FROM entry_tags et2
+                            JOIN tags t2 ON t2.id = et2.tag_id
+                            WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
+                        )
+                    )"""
+                )
+                params.extend([like, literal_pattern(path), like, like])
+            else:
+                tokens = normalize_query_tokens(term)
+                with self.connect() as conn:
+                    all_tag_rows = conn.execute("SELECT id, name FROM tags").fetchall()
+                tag_py_cache = [
+                    (int(r["id"]), to_pinyin_full(r["name"]), to_pinyin_abbr(r["name"]))
+                    for r in all_tag_rows
+                ]
+                for tok in tokens:
+                    like = literal_pattern(tok)
+                    is_pinyin_candidate = tok.isascii() and tok.isalnum()
+                    if is_pinyin_candidate:
+                        py_like = literal_pattern(tok)
+                        matched_tag_ids = [
+                            tid
+                            for tid, t_full, t_abbr in tag_py_cache
+                            if tok in t_full or tok in t_abbr
+                        ]
+                        tag_py_clause = ""
+                        tag_py_params: list[Any] = []
+                        if matched_tag_ids:
+                            t_ph = ",".join("?" for _ in matched_tag_ids)
+                            tag_py_clause = (
+                                f" OR EXISTS (SELECT 1 FROM entry_tags et_py "
+                                f"WHERE et_py.entry_id = e.id AND et_py.tag_id IN ({t_ph}))"
+                            )
+                            tag_py_params = matched_tag_ids
+                        where.append(
+                            f"""(
+                                e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
+                                OR e.note LIKE ? ESCAPE '!'
+                                OR e.pinyin_full LIKE ? ESCAPE '!'
+                                OR e.pinyin_abbr LIKE ? ESCAPE '!'
+                                OR EXISTS (
+                                    SELECT 1 FROM entry_tags et2
+                                    JOIN tags t2 ON t2.id = et2.tag_id
+                                    WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
+                                ){tag_py_clause}
+                            )"""
+                        )
+                        params.extend([like, like, like, py_like, py_like, like, *tag_py_params])
+                    else:
+                        where.append(
+                            """(
+                                e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
+                                OR e.note LIKE ? ESCAPE '!'
+                                OR EXISTS (
+                                    SELECT 1 FROM entry_tags et2
+                                    JOIN tags t2 ON t2.id = et2.tag_id
+                                    WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
+                                )
+                            )"""
+                        )
+                        params.extend([like, like, like, like])
 
         if category:
             where.append("e.category = ?")
@@ -674,15 +898,39 @@ class Database:
             return cur.rowcount > 0
 
     def set_entry_tags(self, entry_id: int, tag_ids: list[int]) -> dict[str, Any] | None:
+        unique_tids = list(dict.fromkeys(int(tid) for tid in tag_ids))
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if not conn.execute("SELECT 1 FROM active_entries WHERE id = ?", (entry_id,)).fetchone():
                 return None
-            conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", (entry_id,))
-            for tid in dict.fromkeys(tag_ids):
-                conn.execute(
+            valid_tids: set[int] = set()
+            if unique_tids:
+                for i in range(0, len(unique_tids), 500):
+                    chunk = unique_tids[i : i + 500]
+                    ph = ",".join("?" for _ in chunk)
+                    rows = conn.execute(
+                        f"SELECT id FROM tags WHERE id IN ({ph})", chunk
+                    ).fetchall()
+                    valid_tids.update(int(r["id"]) for r in rows)
+                if not valid_tids:
+                    raise ValueError("指定的标签不存在或已被删除")
+            existing = {
+                int(r["tag_id"])
+                for r in conn.execute(
+                    "SELECT tag_id FROM entry_tags WHERE entry_id = ?", (entry_id,)
+                ).fetchall()
+            }
+            to_remove = existing - valid_tids
+            to_add = valid_tids - existing
+            if to_remove:
+                conn.executemany(
+                    "DELETE FROM entry_tags WHERE entry_id = ? AND tag_id = ?",
+                    [(entry_id, tid) for tid in to_remove],
+                )
+            if to_add:
+                conn.executemany(
                     "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'manual')",
-                    (entry_id, tid),
+                    [(entry_id, tid) for tid in to_add],
                 )
         return self.get_entry(entry_id)
 

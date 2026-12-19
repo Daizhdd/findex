@@ -9,6 +9,7 @@ interface MirrorModalProps {
   activeNav: NavSection
   search: string
   scopeLabel: string
+  selectedEntryIds?: number[]
   onClose: () => void
   onExported: () => void
 }
@@ -20,7 +21,16 @@ const modes = {
   hardlink: { title: '同盘硬链接', caption: '跨盘或工程改用快捷方式。', icon: Link2 },
 }
 
-export function MirrorModal({ activeNav, search, scopeLabel, onClose, onExported }: MirrorModalProps) {
+export function MirrorModal({
+  activeNav,
+  search,
+  scopeLabel,
+  selectedEntryIds,
+  onClose,
+  onExported,
+}: MirrorModalProps) {
+  const isBatchSelection = Boolean(selectedEntryIds && selectedEntryIds.length > 0)
+  const effectiveScopeLabel = isBatchSelection ? `已选 ${selectedEntryIds!.length} 项档案` : scopeLabel
   const field = useId()
   const [targetDir, setTargetDir] = useState('')
   const [mode, setMode] = useState<keyof typeof modes>('shortcut')
@@ -38,12 +48,13 @@ export function MirrorModal({ activeNav, search, scopeLabel, onClose, onExported
     target_dir: targetDir.trim(),
     mode,
     group_by: groupBy,
-    q: search.trim(),
-    collection_id: activeNav.type === 'collection' ? activeNav.collectionId : null,
-    category: activeNav.type === 'category' ? activeNav.category : null,
-    mount_id: activeNav.type === 'mount' ? activeNav.mountId : null,
-    tag_id: activeNav.type === 'tag' ? activeNav.tagId : null,
-    starred: activeNav.type === 'starred' ? true : null,
+    q: isBatchSelection ? '' : search.trim(),
+    collection_id: isBatchSelection ? null : activeNav.type === 'collection' ? activeNav.collectionId : null,
+    category: isBatchSelection ? null : activeNav.type === 'category' ? activeNav.category : null,
+    mount_id: isBatchSelection ? null : activeNav.type === 'mount' ? activeNav.mountId : null,
+    tag_id: isBatchSelection ? null : activeNav.type === 'tag' ? activeNav.tagId : null,
+    starred: isBatchSelection ? null : activeNav.type === 'starred' ? true : null,
+    entry_ids: isBatchSelection ? selectedEntryIds : null,
     clean_previous: cleanPrevious,
   }
   const key = JSON.stringify(request)
@@ -110,8 +121,12 @@ export function MirrorModal({ activeNav, search, scopeLabel, onClose, onExported
             <div className="fx-scroll">
               <fieldset disabled={exporting} className="min-w-0 space-y-4 px-5 py-4">
                 <div className="rounded-xl bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <p className="font-medium">{scopeLabel}{request.q && ' · 搜索「' + request.q + '」'}</p>
-                  <p className="fx-sub mt-1">包含所有匹配项，不限当前页。单次最多 5,000 项。</p>
+                  <p className="font-medium">{effectiveScopeLabel}{request.q && ' · 搜索「' + request.q + '」'}</p>
+                  <p className="fx-sub mt-1">
+                    {isBatchSelection
+                      ? '仅导出当前多选的条目，不影响未选中文件。'
+                      : '包含所有匹配项，不限当前页。单次最多 5,000 项。'}
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -200,7 +215,7 @@ export function MirrorModal({ activeNav, search, scopeLabel, onClose, onExported
                 ))}
               </dl>
               <div className="space-y-1">
-                <h3 className="fx-label">{scopeLabel}{request.q && ' · 搜索「' + request.q + '」'}</h3>
+                <h3 className="fx-label">{effectiveScopeLabel}{request.q && ' · 搜索「' + request.q + '」'}</h3>
                 <p className="fx-sub">{layouts[groupBy]} · {confirming ? modes[mode].title :
                   '硬链接 ' + result.hardlinks_created + ' 个 · 快捷方式 ' + result.shortcuts_created + ' 个'} · 跳过 {result.skipped} 项</p>
                 {result.preserved > 0 && <p className="fx-sub">保留 {result.preserved} 个已变动的文件。</p>}

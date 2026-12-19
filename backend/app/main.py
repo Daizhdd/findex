@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,8 @@ from .db import Database
 from .local_access import LocalAccessMiddleware
 from .models import (
     ActionRequest,
+    BatchStarRequest,
+    BatchTagsRequest,
     EntryTagsUpdate,
     EntryUpdate,
     MirrorExportRequest,
@@ -192,6 +196,19 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         )
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
+    @app.post("/api/entries/batch/star")
+    def api_batch_star(body: BatchStarRequest) -> dict[str, Any]:
+        updated = db.batch_update_starred(body.entry_ids, body.starred)
+        return {"ok": True, "updated": updated, "starred": body.starred}
+
+    @app.post("/api/entries/batch/tags")
+    def api_batch_tags(body: BatchTagsRequest) -> dict[str, Any]:
+        try:
+            updated = db.batch_update_tags(body.entry_ids, body.tag_ids, mode=body.mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "updated": updated, "mode": body.mode}
+
     @app.get("/api/entries/{entry_id}")
     def api_get_entry(entry_id: int) -> dict[str, Any]:
         entry = db.get_entry(entry_id)
@@ -208,7 +225,10 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
 
     @app.put("/api/entries/{entry_id}/tags")
     def api_set_entry_tags(entry_id: int, body: EntryTagsUpdate) -> dict[str, Any]:
-        updated = db.set_entry_tags(entry_id, body.tag_ids)
+        try:
+            updated = db.set_entry_tags(entry_id, body.tag_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not updated:
             raise HTTPException(status_code=404, detail="条目不存在")
         return updated
@@ -243,17 +263,27 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
         cache_key = hashlib.sha1(f"{target}:{entry['mtime']}".encode("utf-8")).hexdigest()
         thumb_path = THUMB_DIR / f"{cache_key}.webp"
         if not thumb_path.exists():
+            tmp_path = THUMB_DIR / f"{cache_key}.{os.getpid()}.{threading.get_ident()}.tmp"
             try:
                 with Image.open(target) as im:
                     im = ImageOps.exif_transpose(im)
                     im.thumbnail((420, 420))
                     if im.mode not in ("RGB", "RGBA"):
                         im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
-                    im.save(thumb_path, format="WEBP", quality=82)
+                    im.save(tmp_path, format="WEBP", quality=82)
+                os.replace(tmp_path, thumb_path)
             except Exception as exc:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 raise HTTPException(status_code=422, detail=f"无法生成缩略图: {exc}") from exc
 
-        return FileResponse(thumb_path, media_type="image/webp")
+        return FileResponse(
+            thumb_path,
+            media_type="image/webp",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
 
     @app.get("/api/entries/{entry_id}/preview")
     def api_entry_preview(entry_id: int) -> dict[str, Any]:

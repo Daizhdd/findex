@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
-import { useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { ExternalLink, Eye, FolderOpen, ShieldCheck, Star } from 'lucide-react'
+import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
+import { Check, ExternalLink, Eye, FolderOpen, Minus, ShieldCheck, Star } from 'lucide-react'
 import type { EntryItem } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatDateTime, formatRelativeTime, PROJECT_TYPE_LABELS } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
@@ -13,11 +13,15 @@ export interface FileBrowserProps {
   onQuickLook: (entry: EntryItem) => void
   onToggleStar: (entry: EntryItem) => void
   onReveal: (entry: EntryItem) => void
+  multiSelectedIds?: Set<number>
+  isMultiSelectMode?: boolean
+  onToggleMultiSelect?: (id: number) => void
+  onItemClick?: (entry: EntryItem, e: MouseEvent) => void
 }
 
 // One Tab stop per browser, then the focused item's actions. Arrow keys
 // move focus without forcing the details pane open; Enter selects a file.
-export function useFileNavigation({ entries, selectedId, onSelect, onQuickLook }: FileBrowserProps) {
+export function useFileNavigation({ entries, selectedId, onSelect, onQuickLook, onItemClick }: FileBrowserProps) {
   const [focusId, setFocusId] = useState<number | null>(null)
   const currentId = entries.some((item) => item.id === focusId)
     ? focusId
@@ -68,15 +72,69 @@ export function useFileNavigation({ entries, selectedId, onSelect, onQuickLook }
       'aria-current': selectedId === entry.id ? true : undefined,
       'aria-keyshortcuts': 'Enter Space ArrowLeft ArrowRight ArrowUp ArrowDown Home End',
       tabIndex: entry.id === currentId ? 0 : -1,
-      title: `${entry.path}\n单击查看详情 · 双击或按空格预览`,
+      title: onItemClick
+        ? `${entry.path}\n单击查看详情 · Ctrl/Shift 多选 · 双击或按空格预览`
+        : `${entry.path}\n单击查看详情 · 双击或按空格预览`,
       onFocus: () => setFocusId(entry.id),
-      onClick: () => onSelect(entry),
+      onClick: (event: MouseEvent<HTMLButtonElement>) => {
+        if (onItemClick) onItemClick(entry, event)
+        else onSelect(entry)
+      },
       onDoubleClick: () => onQuickLook(entry),
       onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => navigate(event, entry, index),
     }
   }
 
   return { primary, currentId }
+}
+
+export function MultiSelectCheckbox({
+  checked,
+  indeterminate = false,
+  active = true,
+  disabled = false,
+  label,
+  title,
+  className,
+  onToggle,
+}: {
+  checked: boolean
+  indeterminate?: boolean
+  active?: boolean
+  disabled?: boolean
+  label: string
+  title?: string
+  className?: string
+  onToggle: () => void
+}) {
+  const ariaChecked = checked ? true : indeterminate ? 'mixed' : false
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={ariaChecked}
+      aria-label={label}
+      title={title ?? label}
+      tabIndex={active ? 0 : -1}
+      disabled={disabled}
+      data-checked={checked ? 'true' : undefined}
+      data-indeterminate={indeterminate && !checked ? 'true' : undefined}
+      className={className}
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle()
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      <span className={styles.checkBox} aria-hidden="true">
+        {checked ? (
+          <Check size={12} strokeWidth={2.7} />
+        ) : indeterminate ? (
+          <Minus size={12} strokeWidth={2.7} />
+        ) : null}
+      </span>
+    </button>
+  )
 }
 
 export function FileActions({

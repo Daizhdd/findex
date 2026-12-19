@@ -63,6 +63,18 @@ export const api = {
       body: JSON.stringify({ tag_ids }),
     }),
 
+  batchStar: (entry_ids: number[], starred: boolean) =>
+    request<{ ok: boolean; updated: number; starred: boolean }>('/api/entries/batch/star', {
+      method: 'POST',
+      body: JSON.stringify({ entry_ids, starred }),
+    }),
+
+  batchTags: (entry_ids: number[], tag_ids: number[], mode: 'add' | 'remove' | 'replace') =>
+    request<{ ok: boolean; updated: number; mode: string }>('/api/entries/batch/tags', {
+      method: 'POST',
+      body: JSON.stringify({ entry_ids, tag_ids, mode }),
+    }),
+
   createMount: (body: {
     path: string
     name?: string
@@ -164,6 +176,7 @@ export const api = {
     q?: string
     tag_id?: number | null
     starred?: boolean | null
+    entry_ids?: number[] | null
     preview?: boolean
     preview_token?: string
     clean_previous?: boolean

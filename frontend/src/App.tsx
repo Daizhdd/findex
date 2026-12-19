@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Star } from 'lucide-react'
 import { api } from './api'
 import { useEntries } from './useEntries'
+import { useMultiSelect } from './hooks/useMultiSelect'
+import { BatchActionBar, type BatchTagMode } from './components/BatchActionBar'
 import { CollectionModal } from './components/CollectionModal'
 import { DetailDrawer } from './components/DetailDrawer'
 import { FileGrid } from './components/FileGrid'
@@ -75,6 +77,7 @@ export default function App() {
   const [showMountModal, setShowMountModal] = useState(false)
   const [showCollectionModal, setShowCollectionModal] = useState(false)
   const [showMirrorModal, setShowMirrorModal] = useState(false)
+  const [mirrorEntryIds, setMirrorEntryIds] = useState<number[] | undefined>(undefined)
   const [scanningMountId, setScanningMountId] = useState<number | null>(null)
   const [isScanningAll, setIsScanningAll] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -136,11 +139,33 @@ export default function App() {
     useEntries(activeNav, debouncedSearch, sortBy, sortDir, indexVersion)
   const health = activeNav.type === 'health'
 
+  const orderedIds = useMemo(() => entries.map((e) => e.id), [entries])
+  const multiSelect = useMultiSelect(orderedIds)
+
+  const selectedEntriesSummary = useMemo(() => {
+    if (multiSelect.selectedCount === 0) {
+      return { allStarred: false, someStarred: false }
+    }
+    let starredCount = 0
+    let matchedCount = 0
+    for (const e of entries) {
+      if (multiSelect.selectedIds.has(e.id)) {
+        matchedCount += 1
+        if (e.starred) starredCount += 1
+      }
+    }
+    return {
+      allStarred: matchedCount > 0 && starredCount === matchedCount,
+      someStarred: starredCount > 0,
+    }
+  }, [entries, multiSelect.selectedCount, multiSelect.selectedIds])
+
   useEffect(() => {
     if (listContainer.current) listContainer.current.scrollTop = 0
     setSelectedEntry(null)
     setQuickLookEntry(null)
-  }, [queryKey, health])
+    multiSelect.clearSelection()
+  }, [queryKey, health, multiSelect.clearSelection])
 
   useEffect(() => {
     if (health || loadingEntries || listError) return
@@ -235,6 +260,57 @@ export default function App() {
     }
   }
 
+  const handleItemClick = useCallback(
+    (entry: EntryItem, e: MouseEvent) => {
+      if (multiSelect.handleItemClick(entry.id, e)) return
+      multiSelect.setLastAnchorId(entry.id)
+      setSelectedEntry(entry)
+    },
+    [multiSelect],
+  )
+
+  const handleBatchStar = useCallback(
+    async (ids: number[], starred: boolean) => {
+      const idSet = new Set(ids)
+      const res = await api.batchStar(ids, starred)
+      notify(starred ? `已批量星标收藏 ${res.updated} 项` : `已批量取消星标 ${res.updated} 项`)
+      setSelectedEntry((prev) => (prev && idSet.has(prev.id) ? { ...prev, starred } : prev))
+      setQuickLookEntry((prev) => (prev && idSet.has(prev.id) ? { ...prev, starred } : prev))
+      await refreshAll()
+    },
+    [notify, refreshAll],
+  )
+
+  const handleBatchTags = useCallback(
+    async (ids: number[], tagIds: number[], mode: BatchTagMode) => {
+      const idSet = new Set(ids)
+      const res = await api.batchTags(ids, tagIds, mode)
+      const label = mode === 'add' ? '批量追加标签' : mode === 'remove' ? '批量移除标签' : '批量覆盖标签'
+      notify(`${label}成功：已更新 ${res.updated} 项`)
+      await refreshAll()
+      const currentId = selectedEntry?.id
+      if (currentId !== undefined && idSet.has(currentId)) {
+        try {
+          const fresh = await api.getEntry(currentId)
+          setSelectedEntry((prev) => (prev?.id === fresh.id ? fresh : prev))
+          setQuickLookEntry((prev) => (prev?.id === fresh.id ? fresh : prev))
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [notify, refreshAll, selectedEntry?.id],
+  )
+
+  const handleCreateTagInline = useCallback(
+    async (name: string, color: string) => {
+      const created = await api.createTag(name, color)
+      await fetchOverview()
+      return created
+    },
+    [fetchOverview],
+  )
+
   const openQuickLook = useCallback((entry: EntryItem) => {
     setSelectedEntry(entry)
     setQuickLookEntry(entry)
@@ -255,15 +331,30 @@ export default function App() {
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+      if (e.defaultPrevented || e.isComposing || e.altKey) return
       const target = e.target instanceof HTMLElement ? e.target : null
       // Each file button and dialog handles its own keys first. Never intercept
       // spaces, arrows or IME escape from media controls and editable fields.
       if (target?.closest('dialog, [role="dialog"], input, select, textarea, video, audio') || target?.isContentEditable) return
-      if (e.key === 'Escape' && selectedEntry) {
-        e.preventDefault()
-        setSelectedEntry(null)
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        if (!health && entries.length > 0) {
+          e.preventDefault()
+          multiSelect.selectAll()
+        }
         return
+      }
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return
+      if (e.key === 'Escape') {
+        if (multiSelect.isMultiSelectMode) {
+          e.preventDefault()
+          multiSelect.clearSelection()
+          return
+        }
+        if (selectedEntry) {
+          e.preventDefault()
+          setSelectedEntry(null)
+          return
+        }
       }
       if (health || !entries.length || target?.closest('button, a, [role="button"]')) return
       if (e.code === 'Space' && !e.repeat) {
@@ -276,7 +367,7 @@ export default function App() {
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [shortcutsEnabled, health, entries, selectedEntry, openQuickLook, stepEntry])
+  }, [shortcutsEnabled, health, entries, selectedEntry, multiSelect, openQuickLook, stepEntry])
 
   const handleOpenEntry = async (entry: EntryItem) => {
     try {
@@ -385,7 +476,10 @@ export default function App() {
           onScanAll={handleScanAll}
           scanning={scanning}
           onOpenMountModal={addMount}
-          onOpenMirrorModal={() => setShowMirrorModal(true)}
+          onOpenMirrorModal={() => {
+            setMirrorEntryIds(undefined)
+            setShowMirrorModal(true)
+          }}
           health={health}
           hasMounts={hasMounts}
           narrow={narrow}
@@ -397,7 +491,9 @@ export default function App() {
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <main ref={listContainer} aria-label={headerMeta.title}
-            className="min-w-0 flex-1 overflow-y-auto overscroll-contain px-[var(--gutter)] py-[18px] max-sm:py-3">
+            className={`min-w-0 flex-1 overflow-y-auto overscroll-contain px-[var(--gutter)] py-[18px] max-sm:py-3 ${
+              multiSelect.isMultiSelectMode && !health ? 'pb-24' : ''
+            }`}>
             {overviewError && (
               <div role="alert" className="mb-4 break-all rounded-xl bg-[var(--crimson-soft)] p-3 text-[13px] text-[var(--crimson)]">
                 索引服务连接失败，当前数据可能过期：{overviewError}
@@ -462,7 +558,11 @@ export default function App() {
               <FileGrid
                 entries={entries}
                 selectedId={selectedEntry?.id ?? null}
+                multiSelectedIds={multiSelect.selectedIds}
+                isMultiSelectMode={multiSelect.isMultiSelectMode}
                 onSelect={setSelectedEntry}
+                onItemClick={handleItemClick}
+                onToggleMultiSelect={multiSelect.toggleOne}
                 onQuickLook={openQuickLook}
                 onToggleStar={handleToggleStar}
                 onReveal={handleRevealEntry}
@@ -471,7 +571,13 @@ export default function App() {
               <FileList
                 entries={entries}
                 selectedId={selectedEntry?.id ?? null}
+                multiSelectedIds={multiSelect.selectedIds}
+                isMultiSelectMode={multiSelect.isMultiSelectMode}
                 onSelect={setSelectedEntry}
+                onItemClick={handleItemClick}
+                onToggleMultiSelect={multiSelect.toggleOne}
+                onSelectAll={multiSelect.selectAll}
+                onClearSelection={multiSelect.clearSelection}
                 onQuickLook={openQuickLook}
                 onToggleStar={handleToggleStar}
                 onOpen={handleOpenEntry}
@@ -572,17 +678,53 @@ export default function App() {
           activeNav={activeNav}
           search={search}
           scopeLabel={headerMeta.title}
-          onClose={() => setShowMirrorModal(false)}
+          selectedEntryIds={mirrorEntryIds}
+          onClose={() => {
+            setShowMirrorModal(false)
+            setMirrorEntryIds(undefined)
+          }}
           onExported={() => {
-            notify('当前筛选已导出到镜像目录')
+            notify(
+              mirrorEntryIds && mirrorEntryIds.length > 0
+                ? `已为选中的 ${mirrorEntryIds.length} 项导出无损镜像`
+                : '当前筛选已导出到镜像目录',
+            )
             fetchOverview()
           }}
         />
       )}
 
+      {/* Floating Batch Action Bar */}
+      {!health && (
+        <BatchActionBar
+          selectedIds={multiSelect.selectedList}
+          selectedCount={multiSelect.selectedCount}
+          totalVisibleCount={entries.length}
+          allTags={overview?.tags || []}
+          allSelectedStarred={selectedEntriesSummary.allStarred}
+          someSelectedStarred={selectedEntriesSummary.someStarred}
+          onSelectAll={multiSelect.selectAll}
+          onInvertSelection={multiSelect.invertSelection}
+          onClearSelection={multiSelect.clearSelection}
+          onBatchStar={handleBatchStar}
+          onBatchTags={handleBatchTags}
+          onCreateTag={handleCreateTagInline}
+          onExportMirror={(ids) => {
+            setMirrorEntryIds(ids)
+            setShowMirrorModal(true)
+          }}
+          onNotify={notify}
+        />
+      )}
+
       {/* Subtle Bottom Toast */}
       {toast && (
-        <div role="status" className="fixed bottom-5 left-1/2 w-max max-w-[min(90vw,600px)] break-all -translate-x-1/2 z-[100] px-4 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--bg-surface)] text-[12.5px] font-medium shadow-lg animate-modal pointer-events-none">
+        <div
+          role="status"
+          className={`fixed left-1/2 w-max max-w-[min(90vw,600px)] break-all -translate-x-1/2 z-[100] px-4 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--bg-surface)] text-[12.5px] font-medium shadow-lg animate-modal pointer-events-none transition-all ${
+            multiSelect.isMultiSelectMode && !health ? 'bottom-24' : 'bottom-5'
+          }`}
+        >
           {toast}
         </div>
       )}

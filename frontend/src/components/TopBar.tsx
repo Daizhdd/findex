@@ -118,8 +118,8 @@ export function TopBar({
               inputMode="search"
               autoComplete="off"
               aria-keyshortcuts="Control+K Meta+K /"
-              aria-label="搜索文件名、路径、备注或标签"
-              title="搜索文件名、路径、备注或标签 (Ctrl+K 或 /)"
+              aria-label="搜索文件名、拼音全拼/首字母、路径、备注或标签"
+              title="搜索文件名、拼音全拼/首字母、路径、备注或标签 (Ctrl+K 或 /)"
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               onKeyDown={(e) => {
@@ -132,7 +132,7 @@ export function TopBar({
                   document.querySelector<HTMLElement>('main [data-file-primary]')?.focus()
                 }
               }}
-              placeholder={narrow ? '搜索档案' : '搜索文件名、路径、备注或标签'}
+              placeholder={narrow ? '搜索档案或拼音' : '搜索文件名、拼音全拼/首字母、路径、备注或标签...'}
               className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-[var(--ink-muted)] focus:outline-none"
             />
             {search ? (

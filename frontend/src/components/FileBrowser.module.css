@@ -153,6 +153,39 @@
   outline-offset: -2px;
 }
 
+/* Multi-select checkboxes */
+.checkBox {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--on-accent);
+}
+.cardCheck, .rowCheck {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-control, 8px);
+  cursor: pointer;
+}
+.cardCheck:focus-visible, .rowCheck:focus-visible {
+  outline: 2px solid var(--file-focus);
+  outline-offset: -2px;
+}
+.rowCheck:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+:is(.cardCheck, .rowCheck):hover:not(:disabled) .checkBox {
+  border-color: var(--accent);
+}
+:is(.cardCheck, .rowCheck):is([data-checked="true"], [data-indeterminate="true"]) .checkBox {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
 /* Thumb gallery */
 .grid {
   display: grid;
@@ -171,10 +204,23 @@
   border-color: var(--border-strong);
   box-shadow: var(--shadow-card);
 }
+.card[data-multi-selected="true"] {
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg-surface));
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent), var(--shadow-card);
+}
+.card[data-multi-selected="true"] .stage {
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-canvas));
+}
 .card[data-selected="true"] {
   background: var(--bg-active);
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+.card[data-multi-selected="true"][data-selected="true"] {
+  background: var(--bg-active);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
 }
 .card .select {
   flex-direction: column;
@@ -225,6 +271,34 @@
   box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
 }
 .card .actions button:hover { color: var(--accent); background: var(--bg-surface); }
+.cardCheck {
+  position: absolute;
+  top: 9px;
+  left: 8px;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+  opacity: 0;
+  pointer-events: none;
+}
+.cardCheck .checkBox {
+  width: 17px;
+  height: 17px;
+  background: transparent;
+}
+.cardCheck:is([data-checked="true"], [data-indeterminate="true"]) .checkBox {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.card:is(:hover, :focus-within, [data-multi-mode="true"], [data-multi-selected="true"]) .cardCheck {
+  opacity: 1;
+  pointer-events: auto;
+}
+.card[data-has-multiselect="true"]:is(:hover, :focus-within, [data-multi-mode="true"], [data-multi-selected="true"]) .actions button[aria-pressed] {
+  transform: translateX(31px);
+}
 
 /* List: keep names and actions usable, shedding optional columns first. */
 .table {
@@ -261,15 +335,51 @@
 .row + .row td { border-top: 1px solid var(--border-subtle); }
 .row:last-child { border-radius: 0 0 var(--file-radius) var(--file-radius); }
 .row:hover { background: var(--file-hover); }
+.row[data-multi-selected="true"] {
+  background: color-mix(in srgb, var(--accent-soft) 92%, var(--bg-surface));
+  box-shadow: inset 3px 0 color-mix(in srgb, var(--accent) 78%, transparent);
+}
+.row[data-multi-selected="true"]:hover {
+  background: color-mix(in srgb, var(--accent-soft) 100%, var(--bg-hover));
+}
 .row[data-selected="true"] {
   background: var(--bg-active);
   box-shadow: inset 3px 0 var(--accent);
 }
+.row[data-multi-selected="true"][data-selected="true"] {
+  background: var(--bg-active);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.table th.checkCol {
+  width: 44px;
+  padding: 8px 4px 8px 12px;
+  text-align: center;
+}
+.table .row td.checkCol {
+  width: 44px;
+  padding: 0 4px 0 12px;
+  text-align: center;
+  vertical-align: middle;
+}
+.rowCheck {
+  position: relative;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  margin-inline: auto;
+}
+.rowCheck:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.row td.nameCell { padding: 0; }
 .row .select {
   padding: 9px 8px 9px 15px;
   align-items: center;
   gap: 12px;
   scroll-margin-block: 48px 8px;
+}
+.row[data-has-multiselect="true"] .select {
+  padding-left: 6px;
 }
 /* Stretch the name button across the row, with its own actions on top. */
 .row .select::after {
@@ -316,6 +426,8 @@
   .size { display: none; }
   .row .stats { display: flex; }
   .row .select { padding-left: 10px; gap: 8px; }
+  .row[data-has-multiselect="true"] .select { padding-left: 4px; }
+  .table th.checkCol, .table .row td.checkCol { width: 40px; padding-left: 8px; }
   .grid { gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 159px), 1fr)); }
   .caption { padding-inline: 10px; }
   .foot .tags { gap: 2px; font-size: 10.5px; }
@@ -328,6 +440,10 @@
 }
 @media (hover: none), (pointer: coarse) {
   .actions button { opacity: 1; pointer-events: auto; width: 35px; height: 35px; }
+  .cardCheck { opacity: 1; pointer-events: auto; width: 30px; height: 30px; top: 9px; left: 7px; }
+  .card[data-has-multiselect="true"] .actions button[aria-pressed] { transform: translateX(35px); }
+  .table th.checkCol, .table .row td.checkCol { width: 46px; }
+  .rowCheck { width: 34px; height: 34px; }
   .tools { width: 162px; }
   .stage { min-height: 114px; }
   @container file-pane (max-width: 460px) {
@@ -336,7 +452,7 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .actions button, .row, .card {
-    transition: background-color 120ms, color 120ms, border-color 120ms, opacity 120ms, box-shadow 120ms;
+  .actions button, .cardCheck, .rowCheck, .checkBox, .row, .card {
+    transition: background-color 120ms, color 120ms, border-color 120ms, opacity 120ms, box-shadow 120ms, transform 140ms;
   }
 }
