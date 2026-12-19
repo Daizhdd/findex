@@ -134,6 +134,17 @@ export interface EntryPreview {
   reason?: string
 }
 
+export interface ZipPreviewData {
+  kind: 'zip'
+  members: { path: string; is_dir: boolean; size: number; encrypted: boolean }[]
+  file_count: number
+  total_size: number
+  encrypted_count: number
+  truncated: boolean
+}
+
+export type FilePreviewData = EntryPreview | ZipPreviewData
+
 export interface DuplicateGroup {
   hash: string
   size: number

@@ -21,6 +21,14 @@ export function QuickLookModal({
   entry, index, total, onClose, onPrev, onNext, onToggleStar, onOpen, onReveal,
 }: QuickLookModalProps) {
   const keys = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+      const search = event.currentTarget.querySelector<HTMLInputElement>('[data-zip-search]')
+      if (search) {
+        event.preventDefault()
+        search.focus()
+        search.select()
+      }
+    }
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
     const target = event.target as HTMLElement
     if (target.closest('audio,video,iframe,input,textarea,select,[contenteditable]')) return

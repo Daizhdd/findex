@@ -41,6 +41,7 @@ from .models import (
 )
 from .scanner import resolve_exact_duplicates, scan_mount
 from .watcher import WatcherManager
+from .zip_preview import zip_preview
 
 
 def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> FastAPI:
@@ -305,6 +306,8 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             return {"kind": "project", "children": children}
 
         ext = entry["ext"].lower()
+        if ext == ".zip":
+            return zip_preview(target)
         if entry["category"] == "image":
             return {"kind": "image", "url": f"/api/entries/{entry_id}/raw"}
         if entry["category"] == "audio":

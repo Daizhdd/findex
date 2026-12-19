@@ -1,6 +1,6 @@
 import type {
   EntryItem,
-  EntryPreview,
+  FilePreviewData,
   HealthCheckupData,
   MountItem,
   OverviewData,
@@ -49,7 +49,7 @@ export const api = {
 
   getEntry: (id: number) => request<EntryItem>(`/api/entries/${id}`),
   getEntryPreview: (id: number, signal?: AbortSignal) =>
-    request<EntryPreview>(`/api/entries/${id}/preview`, { signal }),
+    request<FilePreviewData>(`/api/entries/${id}/preview`, { signal }),
 
   updateEntry: (id: number, body: { starred?: boolean; note?: string }) =>
     request<EntryItem>(`/api/entries/${id}`, {
