@@ -18,16 +18,17 @@ function highlight(text: string, hit?: OfficeHit) {
 function PreviewTable({ rows, sheet, hit }: { rows: string[][]; sheet: boolean; hit?: OfficeHit }) {
   const columns = Math.max(...rows.map(row => row.length))
   const indexes = Array.from({ length: columns }, (_, i) => i)
-  const label = 'whitespace-nowrap border border-[var(--border-subtle)] px-3 py-1.5 text-center font-normal bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+  const label = (selected: boolean) => 'whitespace-nowrap border border-[var(--border-subtle)] px-3 py-1.5 text-center ' +
+    (selected ? 'bg-[color-mix(in_srgb,var(--accent)_12%,var(--bg-surface))] font-semibold text-[var(--accent)]' : 'bg-[var(--bg-canvas)] font-normal text-[var(--ink-secondary)]')
   return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full border-collapse text-left text-[12.5px] leading-5">
+    <div className={sheet ? 'overflow-x-auto scroll-pl-20' : 'overflow-x-auto'}>
+      <table className="min-w-full border-collapse text-left text-[12.5px] leading-5 tabular-nums">
         {sheet && <thead><tr>{indexes.map(i => (
-          <th key={i} scope="col" className={label}>{i ? String.fromCharCode(64 + i) : '#'}</th>
+          <th key={i} scope="col" className={label(i === hit?.column) + (i ? '' : ' sticky left-0')}>{i ? String.fromCharCode(64 + i) : '#'}</th>
         ))}</tr></thead>}
         <tbody>{rows.map((row, r) => (
           <tr key={r} className="hover:bg-[var(--bg-hover)]">
-            {indexes.map(i => i === 0 && sheet ? <th key={i} scope="row" className={label}>{row[i]}</th> :
+            {indexes.map(i => i === 0 && sheet ? <th key={i} scope="row" className={label(r === hit?.row) + ' sticky left-0'}>{row[i]}</th> :
               <td key={i} className="min-w-24 max-w-72 whitespace-pre-wrap border border-[var(--border-subtle)] px-3 py-2 align-top [overflow-wrap:anywhere]">
                 {highlight(row[i] ?? '', hit?.row === r && hit.column === i ? hit : undefined)}
               </td>)}
@@ -62,7 +63,22 @@ function CopyExcerpt({ page }: { page: OfficePage }) {
   </button>
 }
 
-export function OfficePreview({ pages, ext, compact, truncated }: Props) {
+export function OfficePreview({ pages: source, ext, compact, truncated }: Props) {
+  const [raw, setRaw] = useState(false)
+  const formatted = useMemo(() => {
+    if (!source.some(page => page.blocks.some(block => 'display' in block && block.display))) return null
+    return source.map(page => ({
+      ...page,
+      blocks: page.blocks.map(block => {
+        if (!('rows' in block) || !block.display) return block
+        const display = block.display
+        return { ...block, rows: block.rows.map((row, r) =>
+          row.map((value, c) => display[`${r}:${c}`] ?? value)) }
+      }),
+    }))
+  }, [source])
+  // Search, copy and table rendering must agree on the selected representation.
+  const pages = raw || !formatted ? source : formatted
   const [manualPage, setManualPage] = useState(0)
   const [finding, setFinding] = useState(false)
   const [query, setQuery] = useState('')
@@ -103,12 +119,17 @@ export function OfficePreview({ pages, ext, compact, truncated }: Props) {
     if (finding) field.current?.focus()
   }, [finding])
   useLayoutEffect(() => {
-    if (active) section.current?.querySelector('mark')?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    if (active) section.current?.querySelector('mark')?.scrollIntoView({ block: 'center', inline: 'center' })
   }, [active])
   const page = pages[index]
+  const block = active && page.blocks[active.block]
+  const address = block?.kind === 'sheet' && active.row !== undefined && active.column !== undefined
+    ? String.fromCharCode(64 + active.column) + block.rows[active.row][0] : ''
   const sheet = ext.toLowerCase() === '.xlsx'
   const slide = ext.toLowerCase() === '.pptx'
-  const note = sheet ? '原始值与已缓存结果，未套用数字和日期格式' : '仅提取文本，不含图片与原版式'
+  const note = !sheet ? '仅提取文本，不含图片与原版式'
+    : raw || !formatted ? '显示原始值，公式仅显示已缓存结果'
+      : '已转换常用日期和数字格式，公式仅显示已缓存结果'
   return (
     <>
       {!compact && <div className="fx-toolbar">
@@ -132,6 +153,15 @@ export function OfficePreview({ pages, ext, compact, truncated }: Props) {
           </button>
           <CopyExcerpt key={index} page={page} />
         </div>
+        {formatted && <div className="flex w-full items-center gap-3">
+          <div className="fx-options" role="group" aria-label="表格数值显示方式">
+            <button type="button" className="fx-btn" aria-pressed={!raw}
+              onClick={() => { setManualPage(index); setRaw(false); setCursor(0) }}>易读值</button>
+            <button type="button" className="fx-btn" aria-pressed={raw}
+              onClick={() => { setManualPage(index); setRaw(true); setCursor(0) }}>原始值</button>
+          </div>
+          <span className="fx-sub">查找和复制使用当前显示值</span>
+        </div>}
         {finding && <div className="flex w-full items-center gap-1" role="search" aria-label="Office 预览内查找"
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return
@@ -148,6 +178,7 @@ export function OfficePreview({ pages, ext, compact, truncated }: Props) {
             value={query} onChange={e => { setQuery(e.target.value); setCursor(0) }}
             placeholder="查找全部预览文字" aria-label="查找全部预览文字" />
           <span role="status" className="fx-sub shrink-0 px-1">
+            {address && <strong className="mr-2 text-[var(--accent)]">{address}</strong>}
             {query.trim() && (matches.length ? `${cursor + 1} / ${matches.length}` : '无匹配')}
           </span>
           <button type="button" className="fx-btn fx-icon" aria-label="上一个匹配" disabled={!matches.length} onClick={() => step(-1)}><ChevronUp size={15} /></button>

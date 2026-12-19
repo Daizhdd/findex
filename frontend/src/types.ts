@@ -127,7 +127,10 @@ export interface OverviewData {
 
 export interface OfficePage {
   title: string
-  blocks: ({ kind: 'heading' | 'paragraph'; text: string } | { kind: 'table' | 'sheet'; rows: string[][] })[]
+  blocks: (
+    | { kind: 'heading' | 'paragraph'; text: string }
+    | { kind: 'table' | 'sheet'; rows: string[][]; display?: Record<string, string> }
+  )[]
 }
 
 export interface EntryPreview {

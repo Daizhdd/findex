@@ -10,6 +10,8 @@ from typing import Any
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
+from .excel_formats import display_number, read_formats
+
 
 class PreviewLimit(ValueError):
     pass
@@ -46,8 +48,7 @@ class Excerpt:
         self.chars_left = max(0, self.chars_left - len(value))
         return value
 
-    def parts(self, folder: str, name: str, tag: str, pattern: str):
-        root = self.xml(f"{folder}/{name}.xml")
+    def parts(self, root: ET.Element, folder: str, name: str, tag: str, pattern: str):
         rels = self.xml(f"{folder}/_rels/{name}.xml.rels")
         paths = {}
         for rel in rels:
@@ -98,7 +99,8 @@ class Excerpt:
         self.pages.append({"title": "正文", "blocks": blocks})
 
     def slides(self) -> None:
-        parts = self.parts("ppt", "presentation", "./{*}sldIdLst/{*}sldId", r"ppt/slides/slide\d+\.xml")
+        root = self.xml("ppt/presentation.xml")
+        parts = self.parts(root, "ppt", "presentation", "./{*}sldIdLst/{*}sldId", r"ppt/slides/slide\d+\.xml")
         for _, path in parts:
             if len(self.pages) >= 30 or not self.chars_left:
                 self.truncated = True
@@ -120,7 +122,17 @@ class Excerpt:
         strings: list[str] = []
         if "xl/sharedStrings.xml" in self.archive.namelist():
             strings = [_text(item) for item in self.xml("xl/sharedStrings.xml").iterfind("{*}si")]
-        parts = self.parts("xl", "workbook", "./{*}sheets/{*}sheet", r"xl/worksheets/sheet\d+\.xml")
+        book = self.xml("xl/workbook.xml")
+        props = book.find("{*}workbookPr")
+        epoch_1904 = props is not None and props.get("date1904") in ("true", "1")
+        formats: list[str] = []
+        if "xl/styles.xml" in self.archive.namelist():
+            try:
+                formats = read_formats(self.xml("xl/styles.xml"))
+            except (ValueError, ET.ParseError, LookupError, BadZipFile, zlib.error):
+                # Optional styles should not prevent the raw cells from being read.
+                pass
+        parts = self.parts(book, "xl", "workbook", "./{*}sheets/{*}sheet", r"xl/worksheets/sheet\d+\.xml")
         for title, path in parts:
             if len(self.pages) >= 10 or not self.chars_left or not self.rows_left:
                 self.truncated = True
@@ -132,6 +144,7 @@ class Excerpt:
                     start = max(0, int(col.get("min", "1")) - 1)
                     hidden.update(range(start, min(16, int(col.get("max", "16")))))
             rows = []
+            display: dict[str, str] = {}
             for index, row in enumerate(sheet.iterfind("./{*}sheetData/{*}row"), 1):
                 if row.get("hidden") in ("1", "true"):
                     continue
@@ -156,11 +169,20 @@ class Excerpt:
                         continue
                     while len(cells) <= column:
                         cells.append("")
-                    cells[column] = self.text(_cell(cell, strings), 1024)
+                    raw = self.text(_cell(cell, strings), 1024)
+                    cells[column] = raw
+                    if cell.get("t", "n") == "n" and formats:
+                        rendered = display_number(raw, cell.get("s", "0"), formats, epoch_1904)
+                        if rendered != raw:
+                            # Column zero in the preview is the worksheet row number.
+                            display[f"{len(rows)}:{column + 1}"] = rendered
                 if any(cells):
                     rows.append([row.get("r", str(index))[:10], *cells])
                     self.rows_left -= 1
-            self.pages.append({"title": self.text(title, 64), "blocks": [{"kind": "sheet", "rows": rows}] if rows else []})
+            block: dict[str, Any] = {"kind": "sheet", "rows": rows}
+            if display:
+                block["display"] = display
+            self.pages.append({"title": self.text(title, 64), "blocks": [block] if rows else []})
 
 
 def _text(element: ET.Element) -> str:

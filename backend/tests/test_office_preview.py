@@ -57,10 +57,10 @@ def slide(text: str, show: int = 1) -> str:
     )
 
 
-def book(root: Path, rows: str, cols: str = "") -> Path:
-    return package(root / "清单.xlsx", {
+def book(root: Path, rows: str, cols: str = "", *, styles: str = "", date1904: bool = False) -> Path:
+    parts = {
         "xl/workbook.xml": (
-            f'<workbook xmlns="{S}" xmlns:r="{R}"><sheets>'
+            f'<workbook xmlns="{S}" xmlns:r="{R}"><workbookPr date1904="{int(date1904)}"/><sheets>'
             '<sheet name="隐藏" sheetId="1" state="hidden" r:id="r1"/>'
             '<sheet name="很隐藏" sheetId="3" state="veryHidden" r:id="r3"/>'
             '<sheet name="费用" sheetId="2" r:id="r2"/></sheets></workbook>'
@@ -76,7 +76,68 @@ def book(root: Path, rows: str, cols: str = "") -> Path:
         "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{S}"><sheetData/></worksheet>',
         "xl/worksheets/sheet2.xml": f'<worksheet xmlns="{S}">{cols}<sheetData>{rows}</sheetData></worksheet>',
         "xl/worksheets/sheet3.xml": f'<worksheet xmlns="{S}"><sheetData/></worksheet>',
-    })
+    }
+    if styles:
+        parts["xl/styles.xml"] = styles
+    return package(root / "清单.xlsx", parts)
+
+
+STYLES = f"""<styleSheet xmlns="{S}">
+  <numFmts>
+    <numFmt numFmtId="164" formatCode='yyyy"年"m"月"d"日"'/>
+    <numFmt numFmtId="165" formatCode="0.0%"/>
+    <numFmt numFmtId="166" formatCode="000000"/>
+    <numFmt numFmtId="167" formatCode='0"m"'/>
+    <numFmt numFmtId="168" formatCode="0.00;[Red](0.00)"/>
+  </numFmts>
+  <cellXfs>
+    <xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="22"/><xf numFmtId="21"/>
+    <xf numFmtId="9"/><xf numFmtId="10"/><xf numFmtId="4"/><xf numFmtId="46"/>
+    <xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/>
+    <xf numFmtId="168"/><xf numFmtId="14" applyNumberFormat="0"/>
+  </cellXfs>
+</styleSheet>"""
+
+
+@pytest.mark.parametrize("date1904,serial", [(False, "46375"), (True, "44913")])
+def test_sheet_display_formats_preserve_raw_values(tmp_path, date1904, serial):
+    path = book(tmp_path, (
+        '<row r="1" hidden="1"><c s="1"><v>222</v></c></row>'
+        f'<row r="3"><c r="A3" s="1"><v>{serial}</v></c><c r="B3" s="6"><v>1234.565</v></c>'
+        '<c r="C3" s="5"><f>1/8</f><v>0.125</v></c><c r="D3" s="3"><v>0.5</v></c>'
+        f'<c r="E3" s="2"><v>{serial}.75</v></c></row>'
+        f'<row r="7"><c s="8"><v>{serial}</v></c><c s="9"><v>-0.1055</v></c>'
+        '<c s="10"><v>37</v></c><c s="7"><v>1.5</v></c><c s="4"><v>0.5</v></c></row>'
+    ), styles=STYLES, date1904=date1904)
+    block = office_preview(path)["pages"][0]["blocks"][0]
+    assert block["rows"][0] == ["3", serial, "1234.565", "0.125", "0.5", serial + ".75"]
+    assert block["display"] == {
+        "0:1": "2026-12-19", "0:2": "1,234.57", "0:3": "12.50%", "0:4": "12:00:00",
+        "0:5": "2026-12-19 18:00:00", "1:1": "2026-12-19", "1:2": "-10.6%",
+        "1:3": "000037", "1:4": "36:00:00", "1:5": "50%",
+    }
+
+
+def test_sheet_does_not_guess_formats_or_leak_hidden_columns(tmp_path):
+    path = book(tmp_path, (
+        '<row><c s="1" t="str"><v>46375</v></c><c s="4"><v>0.125</v></c>'
+        '<c s="11"><v>3</v></c><c s="12"><v>-1</v></c><c s="13"><v>1</v></c>'
+        '<c s="99"><v>9</v></c><c s="4"><f>1/2</f></c><c s="1"><v>1e200000</v></c></row>'
+    ), '<cols><col min="2" max="2" hidden="1"/></cols>', styles=STYLES)
+    block = office_preview(path)["pages"][0]["blocks"][0]
+    assert block == {"kind": "sheet", "rows": [
+        ["1", "46375", "", "3", "-1", "1", "9", "（未缓存）", "1e200000"],
+    ]}
+
+
+def test_excel_calendar_boundary_and_invalid_optional_styles(tmp_path):
+    rows = '<row>' + ''.join(f'<c s="1"><v>{n}</v></c>' for n in (1, 59, 60, 61, 2999999)) + '</row>'
+    result = office_preview(book(tmp_path, rows, styles=STYLES))
+    assert result["pages"][0]["blocks"][0]["display"] == {
+        "0:1": "1900-01-01", "0:2": "1900-02-28", "0:4": "1900-03-01",
+    }
+    result = office_preview(book(tmp_path, rows, styles="<invalid"))
+    assert result["pages"][0]["blocks"][0]["rows"] == [["1", "1", "59", "60", "61", "2999999"]]
 
 
 def test_word_paragraph_heading_table_and_breaks(tmp_path):
