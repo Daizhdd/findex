@@ -119,7 +119,7 @@
 
 无需安装 Python 或 Node.js，前往 **[GitHub Releases](https://github.com/Daizhdd/findex/releases/latest)** 下载单个 **`Findex.exe`**（约 25 MB），双击即可运行：
 
-- **原生桌面窗口**：基于 Windows 自带 Edge WebView2 渲染独立桌面窗口，无终端黑框；关闭窗口自动停止本地索引服务与文件监听并退出。
+- **原生桌面窗口**：基于 Windows 自带 Edge WebView2 渲染独立桌面窗口，无终端黑框；关闭窗口自动停止本地索引服务与文件监听并退出。首次打开可直接点「一键收纳本机资料」，自动探测常用个人目录与非系统数据盘（数据盘默认每 30 分钟定时增量同步，不拖慢电脑）。
 - **便携数据目录**：索引数据库、缩略图与界面偏好自动保存在 `Findex.exe` 同级的 `data\` 目录中，整个文件夹拷走即可随身迁移。
 - **端口自动避让**：默认绑定 `127.0.0.1:8765`，若已被占用会自动切换本地空闲回环端口。
 
@@ -163,7 +163,7 @@ cd frontend
 npm ci
 npm run dev
 
-# 3. 运行全量后端测试（218 项测试）
+# 3. 运行全量后端测试（225 项测试）
 cd backend
 pytest -v
 ```
@@ -210,6 +210,7 @@ flowchart LR
 
 ```text
 findex/
+├── AGENTS.md                   # 项目架构记忆、避坑经验与阶段进度
 ├── start.ps1                   # Windows 一键初始化与启动脚本
 ├── packaging/
 │   ├── build_exe.ps1           # Windows 单文件独立便携 EXE 构建脚本
@@ -220,24 +221,26 @@ findex/
 │   ├── requirements.txt
 │   ├── app/
 │   │   ├── main.py             # FastAPI 路由、缩略图缓存、流式预览与静态托管
-│   │   ├── config.py           # 冻结/便携路径适配、忽略规则、工程指纹与分类映射
-│   │   ├── db.py               # SQLite Schema、CRUD、筛选与智能合集查询构建器
-│   │   ├── models.py           # Pydantic 请求与规则校验模型
+│   │   ├── config.py           # 冻结/便携路径、工程指纹与 27 项全盘降噪黑名单
+│   │   ├── db.py               # SQLite Schema、FTS5 Trigram 全文索引与智能合集查询
+│   │   ├── discovery.py        # 本机常用个人目录与非系统数据盘探测及重叠分析
+│   │   ├── scan_jobs.py        # 后台异步批量收纳队列、实时进度与安全取消
+│   │   ├── models.py           # Pydantic 请求、同步策略与规则校验模型
 │   │   ├── local_access.py     # 回环地址与同源访问边界中间件
-│   │   ├── scanner.py          # 零侵入只读扫描器与分段 SHA-256 查重
+│   │   ├── scanner.py          # 零侵入只读扫描器、进度/取消钩子与分段 SHA-256 查重
 │   │   ├── classifier.py       # 扩展名归类与轻量自动标签规则
 │   │   ├── pinyin.py           # 零依赖中文拼音全拼/首字母检索表
 │   │   ├── office_preview.py   # Office（docx/xlsx/pptx）只读安全文本提取
 │   │   ├── excel_formats.py    # Excel 日期/百分比/金额易读格式化转换
 │   │   ├── zip_preview.py      # ZIP 中央目录只读解析与 GBK 兼容
 │   │   ├── batch_undo.py       # 批量收藏/打标 60 秒撤销与冲突保护
-│   │   ├── watcher.py          # Watchdog 防抖实时文件系统监听
+│   │   ├── watcher.py          # 实时监听 / 定时增量 / 仅手动三模式同步调度器
 │   │   └── actions.py          # 默认打开、资源管理器定位、目录浏览与镜像导出
-│   └── tests/                  # 11 个测试模块、218 项全链路自动化测试
+│   └── tests/                  # 13 个测试模块、225 项全链路自动化测试
 ├── frontend/
 │   └── src/
-│       ├── App.tsx             # 工作台主控、批量撤销与全局快捷键
-│       └── components/         # Sidebar / TopBar / FileGrid / FileList / QuickLook / OfficePreview / ZipPreview / HealthView / CollectionModal 等
+│       ├── App.tsx             # 工作台主控、后台任务轮询、批量撤销与全局快捷键
+│       └── components/         # Sidebar / TopBar / DiscoveryModal / ScanJobBanner / MountSyncModeControl / CollectionModal / OfficePreview / ZipPreview / HealthView 等
 └── docs/
     ├── local-access.md         # 本机启动与同源访问说明
     ├── AI_ARCHITECTURE.md      # 可插拔 AI 扩展架构蓝图

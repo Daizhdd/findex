@@ -119,7 +119,7 @@ Press **`Space`** (or double-click) on any item to open a full-size preview over
 
 No Python or Node.js required. Download the standalone **`Findex.exe`** (~25 MB) from **[GitHub Releases](https://github.com/Daizhdd/findex/releases/latest)** and double-click to launch:
 
-- **Native Desktop Window**: Runs inside a native Windows window powered by the built-in Edge WebView2 runtime with no console window; closing the window cleanly stops the local server and file watcher.
+- **Native Desktop Window**: Runs inside a native Windows window powered by the built-in Edge WebView2 runtime with no console window; closing the window cleanly stops the local server and file watcher. On first launch, choose **一键收纳本机资料** (One-Click Local Intake) to auto-discover personal folders and non-system data drives (drives default to 30-minute scheduled sync to stay lightweight).
 - **Portable Data Folder**: Stores the SQLite index, thumbnails, and UI preferences in a sibling `data\` folder next to `Findex.exe`.
 - **Automatic Port Fallback**: Prefers `127.0.0.1:8765` and automatically binds an ephemeral loopback port if `8765` is busy.
 
@@ -161,7 +161,7 @@ cd frontend
 npm ci
 npm run dev
 
-# 3. Full backend test suite (218 tests)
+# 3. Full backend test suite (225 tests)
 cd backend
 pytest -v
 ```
@@ -208,6 +208,7 @@ flowchart LR
 
 ```text
 findex/
+├── AGENTS.md                   # Project memory, architecture notes, and verified gotchas
 ├── start.ps1                   # Windows one-command setup & launch script
 ├── packaging/
 │   ├── build_exe.ps1           # Windows portable single-file EXE build script
@@ -216,8 +217,8 @@ findex/
 ├── backend/
 │   ├── desktop.py              # Native Windows WebView2 desktop launcher
 │   ├── requirements.txt
-│   ├── app/                    # FastAPI app, SQLite DB, scanner, watcher, previews, undo, actions
-│   └── tests/                  # 11 test modules, 218 automated tests
+│   ├── app/                    # FastAPI app, SQLite FTS5 DB, discovery, async scan jobs, sync modes, previews, undo
+│   └── tests/                  # 13 test modules, 225 automated tests
 ├── frontend/
 │   └── src/                    # React 19 + Tailwind v4 workbench UI
 └── docs/
