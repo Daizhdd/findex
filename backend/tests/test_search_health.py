@@ -76,6 +76,73 @@ def test_path_list_body_preserves_paging_and_filters(tmp_path: Path, client: Tes
     assert client.post(endpoint, json={"q": " ".join(map(str, range(1000)))}).status_code == 400
 
 
+def test_filter_ranges_and_collection_intersect_before_paging(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "files"
+    root.mkdir()
+    start = 1_750_000_000
+    for name, size, delta in [
+        ("a.PDF", 2, 0), ("b.pdf", 3, 86399.5), ("c.pdf", 2, 86400),
+        ("d.pdf", 2, -1), ("e.pdf", 4, 10), ("f.txt", 2, 10), ("g.xlsx", 3, 10),
+        ("small.pdf", 1, 0),
+    ]:
+        path = root / name
+        path.write_bytes(b"x" * size)
+        os.utime(path, (start, start + delta))
+    mount(client, root)
+    collection = client.post("/api/collections", json={
+        "name": "报表", "rules": {"exts": ["pdf", "txt"], "min_size": 2},
+    }).json()
+    params = {
+        "collection_id": collection["id"], "exts": ".PDF, xlsx,pdf", "min_size": 1, "max_size": 3,
+        "modified_after": start, "modified_before": start + 86400,
+        "sort_by": "name", "sort_dir": "asc", "limit": 1,
+    }
+    first = client.get("/api/entries", params=params).json()
+    last = client.post("/api/entries/search", json={**params, "offset": 1}).json()
+    assert first["total"] == last["total"] == 2
+    assert [e["name"] for e in first["items"] + last["items"]] == ["a.PDF", "b.pdf"]
+    exact = {**params, "q": f'"{root / "f.txt"}" "{root / "b.pdf"}"'}
+    assert client.post("/api/entries/search", json=exact).json()["total"] == 1
+    assert client.get("/api/entries", params={**params, "max_size": 1}).json()["total"] == 0
+
+
+def test_filter_tag_note_and_zero_byte_states(tmp_path: Path, client: TestClient) -> None:
+    root = tmp_path / "files"
+    root.mkdir()
+    for name in ("invoice.txt", "manual.txt", "blank.txt"):
+        (root / name).write_bytes(b"")
+    mount(client, root)
+    entries = {e["name"]: e["id"] for e in client.get("/api/entries").json()["items"]}
+    tag = client.post("/api/tags", json={"name": "资料"}).json()
+    manual = "/api/entries/" + str(entries["manual.txt"])
+    client.put(manual + "/tags", json={"tag_ids": [tag["id"]]})
+    client.patch(manual, json={"note": "备忘"})
+    client.patch("/api/entries/" + str(entries["blank.txt"]), json={"note": " \n\t　"})
+
+    def names(**params):
+        page = client.get("/api/entries", params=params).json()
+        return {item["name"] for item in page["items"]}
+
+    assert names(has_tags=True) == {"invoice.txt", "manual.txt"}
+    assert names(has_tags=False, has_note=False, max_size=0) == {"blank.txt"}
+    assert names(has_tags=True, has_note=False) == {"invoice.txt"}
+    assert names(has_note=True, min_size=0, max_size=0) == {"manual.txt"}
+    assert names(has_tags=False, tag_id=tag["id"]) == set()
+    assert names(min_size=1) == set()
+
+
+@pytest.mark.parametrize("bad", [
+    {"min_size": -1}, {"min_size": 2, "max_size": 1}, {"max_size": 2**63},
+    {"modified_after": 0, "modified_before": 0}, {"exts": "pdf,../txt"},
+    {"exts": ",".join(str(i) for i in range(33))}, {"exts": "x" * 33},
+])
+def test_invalid_filters_rejected_for_search_and_mirror(client: TestClient, bad: dict) -> None:
+    assert client.get("/api/entries", params=bad).status_code == 422
+    assert client.post("/api/entries/search", json=bad).status_code == 422
+    mirror = {**bad, "target_dir": "unused", "preview": True}
+    assert client.post("/api/actions/export-mirror", json=mirror).status_code == 422
+
+
 def test_stable_paging_with_tied_sizes(tmp_path: Path, client: TestClient) -> None:
     root = tmp_path / "files"
     root.mkdir()

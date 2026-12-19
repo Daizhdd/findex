@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, CheckCircle2, Eye, FolderOpen, FolderOutput, Link2, PanelsTopLeft, X } from 'lucide-react'
-import { api } from '../api'
+import { api, entryScope } from '../api'
+import { buildActiveFilterChips, type EntryFilters } from './entryFiltersModel'
 import type { NavSection } from '../types'
 import { Dialog } from './Dialog'
 import { FolderPickerModal } from './FolderPickerModal'
@@ -8,6 +9,7 @@ import { FolderPickerModal } from './FolderPickerModal'
 interface MirrorModalProps {
   activeNav: NavSection
   search: string
+  filters: EntryFilters
   scopeLabel: string
   selectedEntryIds?: number[]
   onClose: () => void
@@ -24,13 +26,13 @@ const modes = {
 export function MirrorModal({
   activeNav,
   search,
+  filters,
   scopeLabel,
   selectedEntryIds,
   onClose,
   onExported,
 }: MirrorModalProps) {
-  const isBatchSelection = Boolean(selectedEntryIds && selectedEntryIds.length > 0)
-  const effectiveScopeLabel = isBatchSelection ? `已选 ${selectedEntryIds!.length} 项档案` : scopeLabel
+  const isBatchSelection = selectedEntryIds !== undefined && selectedEntryIds.length > 0
   const field = useId()
   const [targetDir, setTargetDir] = useState('')
   const [mode, setMode] = useState<keyof typeof modes>('shortcut')
@@ -48,15 +50,13 @@ export function MirrorModal({
     target_dir: targetDir.trim(),
     mode,
     group_by: groupBy,
-    q: isBatchSelection ? '' : search.trim(),
-    collection_id: isBatchSelection ? null : activeNav.type === 'collection' ? activeNav.collectionId : null,
-    category: isBatchSelection ? null : activeNav.type === 'category' ? activeNav.category : null,
-    mount_id: isBatchSelection ? null : activeNav.type === 'mount' ? activeNav.mountId : null,
-    tag_id: isBatchSelection ? null : activeNav.type === 'tag' ? activeNav.tagId : null,
-    starred: isBatchSelection ? null : activeNav.type === 'starred' ? true : null,
-    entry_ids: isBatchSelection ? selectedEntryIds : null,
+    ...(isBatchSelection ? { entry_ids: selectedEntryIds } : entryScope(activeNav, search, filters)),
     clean_previous: cleanPrevious,
   }
+  const scopeSummary = isBatchSelection ? `已选 ${selectedEntryIds.length} 项档案` : [
+    scopeLabel, search.trim() && '搜索「' + search.trim() + '」',
+    ...buildActiveFilterChips(filters).map(({ prefix, text }) => prefix + ' ' + text),
+  ].filter(Boolean).join(' · ')
   const key = JSON.stringify(request)
   const result = response?.key === key ? response.data : null
   const confirming = result?.preview === true
@@ -121,7 +121,7 @@ export function MirrorModal({
             <div className="fx-scroll">
               <fieldset disabled={exporting} className="min-w-0 space-y-4 px-5 py-4">
                 <div className="rounded-xl bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <p className="font-medium">{effectiveScopeLabel}{request.q && ' · 搜索「' + request.q + '」'}</p>
+                  <p className="break-all font-medium">{scopeSummary}</p>
                   <p className="fx-sub mt-1">
                     {isBatchSelection
                       ? '仅导出当前多选的条目，不影响未选中文件。'
@@ -215,7 +215,7 @@ export function MirrorModal({
                 ))}
               </dl>
               <div className="space-y-1">
-                <h3 className="fx-label">{effectiveScopeLabel}{request.q && ' · 搜索「' + request.q + '」'}</h3>
+                <h3 className="fx-label break-all">{scopeSummary}</h3>
                 <p className="fx-sub">{layouts[groupBy]} · {confirming ? modes[mode].title :
                   '硬链接 ' + result.hardlinks_created + ' 个 · 快捷方式 ' + result.shortcuts_created + ' 个'} · 跳过 {result.skipped} 项</p>
                 {result.preserved > 0 && <p className="fx-sub">保留 {result.preserved} 个已变动的文件。</p>}

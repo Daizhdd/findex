@@ -698,6 +698,13 @@ class Database:
         mount_id: int | None = None,
         tag_id: int | None = None,
         starred: bool | None = None,
+        exts: str | None = None,
+        min_size: int | None = None,
+        max_size: int | None = None,
+        modified_after: int | None = None,
+        modified_before: int | None = None,
+        has_note: bool | None = None,
+        has_tags: bool | None = None,
         rules: dict[str, Any] | None = None,
         sort_by: str = "mtime",
         sort_dir: str = "desc",
@@ -817,6 +824,28 @@ class Database:
         if starred is True:
             where.append("e.starred = 1")
 
+        # Temporary filters intersect collection rules, including constraints on the same field.
+        if exts:
+            suffixes = ["." + ext for ext in exts.split(",")]
+            placeholders = ",".join("?" for _ in suffixes)
+            where.append(f"LOWER(e.ext) IN ({placeholders})")
+            params.extend(suffixes)
+
+        for predicate, value in (
+            ("e.size >= ?", min_size), ("e.size <= ?", max_size),
+            ("e.mtime >= ?", modified_after), ("e.mtime < ?", modified_before),
+        ):
+            if value is not None:
+                where.append(predicate)
+                params.append(value)
+
+        if has_note is not None:
+            where.append("length(trim(e.note, ?)) > 0" if has_note else "length(trim(e.note, ?)) = 0")
+            params.append(" \t\r\n\u3000")
+        if has_tags is not None:
+            tagged = "EXISTS (SELECT 1 FROM entry_tags et WHERE et.entry_id = e.id)"
+            where.append(tagged if has_tags else "NOT " + tagged)
+
         if rules:
             cats = rules.get("categories") or []
             if cats:
@@ -824,15 +853,15 @@ class Database:
                 where.append(f"e.category IN ({ph})")
                 params.extend(cats)
 
-            exts = [
+            rule_exts = [
                 (x.lower() if x.startswith(".") else f".{x.lower()}")
                 for x in (rules.get("exts") or [])
                 if x.strip()
             ]
-            if exts:
-                ph = ",".join("?" for _ in exts)
+            if rule_exts:
+                ph = ",".join("?" for _ in rule_exts)
                 where.append(f"LOWER(e.ext) IN ({ph})")
-                params.extend(exts)
+                params.extend(rule_exts)
 
             name_contains = (rules.get("name_contains") or "").strip()
             if name_contains:

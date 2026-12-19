@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid,
-  List, Moon, PanelLeft, RefreshCw, Search, Sun, X,
+  List, Moon, PanelLeft, RefreshCw, Search, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
 
 interface TopBarProps {
   title: string
   subtitle: string
   search: string
+  filtered: boolean
+  onOpenFilters: () => void
   onSearchChange: (val: string) => void
   viewMode: 'grid' | 'list'
   onViewModeChange: (mode: 'grid' | 'list') => void
@@ -30,7 +32,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
-  title, subtitle, search, onSearchChange, viewMode, onViewModeChange,
+  title, subtitle, search, onSearchChange, filtered, onOpenFilters, viewMode, onViewModeChange,
   sortBy, sortDir, onSortChange, theme, onToggleTheme, onScanAll, scanning,
   onOpenMountModal, onOpenMirrorModal, health, hasMounts,
   narrow, sidebarOpen, onToggleSidebar, shortcutsEnabled, busy,
@@ -150,8 +152,14 @@ export function TopBar({
                 <X size={15} />
               </button>
             ) : (
-              <kbd className="shell-key mr-1.5 max-md:hidden">Ctrl K</kbd>
+              <kbd className="shell-key max-md:hidden">Ctrl K</kbd>
             )}
+            <button type="button" aria-haspopup="dialog" aria-label="高级筛选"
+              title={filtered ? '编辑高级筛选' : '高级筛选'} onClick={onOpenFilters}
+              className={`shell-button h-7 gap-1 rounded-md px-2 text-[12px] max-sm:w-7 max-sm:px-0 ${filtered ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''}`}>
+              <SlidersHorizontal size={15} />
+              <span className="max-lg:hidden">筛选</span>
+            </button>
           </div>
         ) : (
           <span className="truncate text-[13px] text-[var(--ink-secondary)]">拾序 · 本地档案库</span>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from './api'
+import { api, entryScope } from './api'
+import type { EntryFilters } from './components/entryFiltersModel'
 import type { EntryItem, NavSection } from './types'
 
 const PAGE_SIZE = 200
@@ -18,21 +19,14 @@ interface Page {
 export function useEntries(
   nav: NavSection,
   search: string,
+  filters: EntryFilters,
   sortBy: string,
   sortDir: string,
   indexVersion: string | null,
 ) {
-  const params = useMemo(() => {
-    const query: Record<string, string | number | boolean> = {
-      q: search.trim(), sort_by: sortBy, sort_dir: sortDir,
-    }
-    if (nav.type === 'category') query.category = nav.category
-    if (nav.type === 'collection') query.collection_id = nav.collectionId
-    if (nav.type === 'tag') query.tag_id = nav.tagId
-    if (nav.type === 'mount') query.mount_id = nav.mountId
-    if (nav.type === 'starred') query.starred = true
-    return query
-  }, [nav, search, sortBy, sortDir])
+  const params = useMemo(() => ({
+    ...entryScope(nav, search, filters), sort_by: sortBy, sort_dir: sortDir,
+  }), [nav, search, filters, sortBy, sortDir])
   const queryKey = JSON.stringify(params)
   const enabled = nav.type !== 'health' && indexVersion !== null
   const [refreshId, setRefreshId] = useState(0)

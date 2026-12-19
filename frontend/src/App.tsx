@@ -6,6 +6,7 @@ import { useMultiSelect } from './hooks/useMultiSelect'
 import { BatchActionBar, type BatchTagMode } from './components/BatchActionBar'
 import { CollectionModal } from './components/CollectionModal'
 import { DetailDrawer } from './components/DetailDrawer'
+import { ActiveFilters, EntryFilterDialog, type EntryFilters } from './components/EntryFilters'
 import { FileGrid } from './components/FileGrid'
 import { FileList } from './components/FileList'
 import { HealthView } from './components/HealthView'
@@ -67,6 +68,9 @@ export default function App() {
   const listContainer = useRef<HTMLElement>(null)
 
   const [search, setSearch] = useState('')
+  const [filters, setFilters] = useState<EntryFilters>({})
+  const [showFilters, setShowFilters] = useState(false)
+  const filtered = Object.keys(filters).length > 0
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [viewMode, setViewMode] = usePreference('findex-view', ['grid', 'list'], 'grid')
   const [sortBy, setSortBy] = usePreference('findex-sort', ['mtime', 'size', 'name'], 'mtime')
@@ -138,7 +142,7 @@ export default function App() {
     ? JSON.stringify(overview.mounts.map((m) => [m.id, m.enabled, m.last_scan_attempt_at, m.last_scanned_at]))
     : null
   const { entries, totalEntries, listError, loadingEntries, refresh, loadMore, queryKey } =
-    useEntries(activeNav, debouncedSearch, sortBy, sortDir, indexVersion)
+    useEntries(activeNav, debouncedSearch, filters, sortBy, sortDir, indexVersion)
   const health = activeNav.type === 'health'
 
   const orderedIds = useMemo(() => entries.map((e) => e.id), [entries])
@@ -361,7 +365,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !showMountModal && !showCollectionModal && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !showFilters && !showMountModal && !showCollectionModal && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -432,7 +436,7 @@ export default function App() {
     }
   }
 
-  const searching = Boolean(debouncedSearch.trim())
+  const searching = filtered || Boolean(debouncedSearch.trim())
   const busy = search.trim() !== debouncedSearch.trim() || loadingEntries
   const headerMeta = useMemo(() => {
     if (activeNav.type === 'health') return { title: '无损体检', subtitle: '重复文件、空间占用和受保护工程' }
@@ -508,6 +512,8 @@ export default function App() {
           subtitle={headerMeta.subtitle}
           search={search}
           onSearchChange={setSearch}
+          filtered={filtered}
+          onOpenFilters={() => setShowFilters(true)}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           sortBy={sortBy}
@@ -533,6 +539,8 @@ export default function App() {
           shortcutsEnabled={shortcutsEnabled}
           busy={busy}
         />
+
+        {hasMounts && !health && filtered && <ActiveFilters value={filters} onChange={setFilters} />}
 
         {undo && (
           <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--forest-soft)] px-[var(--gutter)] py-1.5 text-[12.5px] text-[var(--forest)]">
@@ -594,13 +602,15 @@ export default function App() {
                   {searching ? '没有找到匹配的档案' : activeNav.type === 'starred' ? '还没有星标收藏' : '这里暂时没有档案'}
                 </h2>
                 <p className="text-[13px] text-[var(--ink-secondary)]">
-                  {searching ? '试试更短的文件名、路径、标签或备注。'
+                  {filtered ? '试试放宽筛选条件，或移除部分条件。'
+                    : searching ? '试试更短的文件名、路径、标签或备注。'
                     : activeNav.type === 'starred' ? '点亮文件旁的星标，就能在这里快速找到它。'
                     : activeNav.type === 'all' || activeNav.type === 'mount'
                       ? '确认文件夹中有可读取的文件，然后重新扫描。' : '没有符合当前条件的内容。'}
                 </p>
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
-                  {searching && <button className="shell-button primary" onClick={() => setSearch('')}>清空关键词</button>}
+                  {filtered && <button className="shell-button primary" onClick={() => setShowFilters(true)}>调整筛选</button>}
+                  {debouncedSearch.trim() && <button className={filtered ? 'shell-button' : 'shell-button primary'} onClick={() => setSearch('')}>清空关键词</button>}
                   {activeNav.type !== 'all' && (
                     <button className="shell-button border border-[var(--border-strong)]" onClick={() => setActiveNav({ type: 'all' })}>
                       {searching ? '在全部档案中搜索' : '查看全部档案'}
@@ -710,6 +720,17 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {showFilters && (
+        <EntryFilterDialog
+          value={filters}
+          onApply={(next) => {
+            setFilters(next)
+            setShowFilters(false)
+          }}
+          onClose={() => setShowFilters(false)}
+        />
+      )}
+
       {showMountModal && (
         <MountModal
           defaultPath=""
@@ -737,6 +758,7 @@ export default function App() {
         <MirrorModal
           activeNav={activeNav}
           search={search}
+          filters={filters}
           scopeLabel={headerMeta.title}
           selectedEntryIds={mirrorEntryIds}
           onClose={() => {
