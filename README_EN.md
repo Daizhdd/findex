@@ -4,13 +4,28 @@
 
 **Zero-Intrusion Local File Indexing & Virtual Classification Workbench**
 
-*Find files with search, tags, and smart collections. Indexing leaves files in their original folders without moving or renaming them.*
+*Keep files in their original folders and find them with search, advanced filters, tags, and smart collections. Indexing never moves or renames your files.*
 
 <p>
   <a href="./README.md">简体中文</a> · <strong>English</strong>
 </p>
 
 <p>
+  <a href="https://github.com/Daizhdd/findex/releases/latest"><strong>Download Windows Portable EXE</strong></a>
+  · <a href="#key-features">Key Features</a>
+  · <a href="#quick-start">Quick Start</a>
+  · <a href="#keyboard-shortcuts">Shortcuts</a>
+  · <a href="#architecture">Architecture</a>
+  · <a href="#roadmap">Roadmap</a>
+</p>
+
+<p>
+  <a href="https://github.com/Daizhdd/findex/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Daizhdd/findex?style=flat-square&label=Release&color=B74B28" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/Daizhdd/findex/actions/workflows/checks.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/Daizhdd/findex/checks.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
+  </a>
   <img src="https://img.shields.io/badge/Python-3.11+-2B6294?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/FastAPI-Backend-2D7554?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-C5522D?style=flat-square&logo=react&logoColor=white" alt="React 19" />
@@ -26,7 +41,7 @@
   <img alt="Findex Main Dashboard Preview" src="./docs/screenshots/hero-light.png" width="100%" />
 </picture>
 
-Screenshots use sample data: [Light workbench](./docs/screenshots/hero-light.png) · [Dark workbench](./docs/screenshots/hero-dark.png)
+<sub>Screenshots use sample data: <a href="./docs/screenshots/hero-light.png">Light workbench</a> · <a href="./docs/screenshots/hero-dark.png">Dark workbench</a></sub>
 
 </div>
 
@@ -40,66 +55,75 @@ Most automatic file organizers physically move or rename files on disk—which q
 
 | Dimension | Traditional File Movers | Findex (Zero-Intrusion Virtual Index) |
 | :--- | :--- | :--- |
-| **Original File Paths** | Moved & renamed; breaks references | **Indexing does not move or rename files** |
+| **Original File Paths** | Moved & renamed; breaks references | **Read-only indexing; never moves or renames files** |
 | **Code & Creative Projects** | Flattens thousands of internal files | **Auto-detects & folds projects into atomic protected cards** |
-| **Categorization** | One file belongs to only one folder | **Multi-dimensional tags + dynamic rule-based Smart Collections** |
+| **Categorization** | One file belongs to only one folder | **Multi-dimensional tags + advanced filters + dynamic Smart Collections** |
 | **Real-Time Sync** | Requires manual re-runs | **Built-in Watchdog listener auto-syncs local changes** |
-| **OS File Explorer View** | Mutates original folder layout | **Optional lossless mirror export via `.lnk` shortcuts or hardlinks** |
+| **OS File Explorer View** | Mutates original folder layout | **Previewable lossless mirror export via `.lnk` shortcuts or hardlinks** |
+| **Distribution** | Heavy runtime or manual setup | **Portable single-file Windows EXE (native WebView2) & local web console** |
 
 ---
 
 ## Key Features
 
-### 1. Grid, list, and project folding
+### 1. Zero-Intrusion Indexing, Project Folding & Fast Search
 
-Use the grid for thumbnails or the list to compare sizes and modification dates. Click a file to see its details, edit tags, or add a note. The browser remembers your theme, view, and sort order. Results load in batches of 200. Choose **加载更多** (Load more) at the bottom for the next batch.
+- **Grid & List Views**: Use the grid for thumbnails or the list to compare sizes and modification dates. Click any entry to edit tags, star status, or notes. Preferences (theme, view, sort) persist automatically, and results load in pages of 200.
+- **Project Folding**: Automatically detects folders containing markers such as `.git`, `package.json`, `pyproject.toml`, `Cargo.toml`, or `.obsidian` and folds them into single protected items. Turn folding off per mount whenever you want to index internal files.
+- **Pinyin & Multi-Path Search**: Built-in zero-dependency Chinese Pinyin table (4,020 characters + polyphone phrases) supports filename, Pinyin full/initials, path, note, and tag search. Copy selected paths with `Ctrl / Cmd + C`, or paste quoted paths from File Explorer back into search to locate those exact files within the active scope.
 
-Project folding shows subfolders containing markers such as `.git`, `package.json`, or `pyproject.toml` as single items. Turn folding off when mounting the folder to index individual files inside projects.
+### 2. Advanced Filters & Dynamic Smart Collections
 
-**Advanced filters** — Select **筛选** in the search box. For example, enter `xlsx, csv` and choose the last seven days and untagged files to find spreadsheets that still need organizing. Size and note filters are also available. A file can match any listed extension and must meet all other conditions. Both dates are inclusive in local time. Manual and automatic tags both count.
+- **Composable Filters**: Select **筛选** (Filter) beside the search box to combine **extensions** (e.g. `xlsx, csv` — matches any listed extension), **file size bounds**, **modification date range** (last 7/30 days or inclusive local calendar dates), **tag state**, and **note state**. Filters stack with search terms, pasted paths, and sidebar scopes, persisting across folders until cleared or reloaded.
+- **Smart Collection Editor**: Create, edit, or duplicate saved rule views directly from the sidebar (editing a duplicate never alters the original). Rules support categories, extensions, filename/path substrings, file size range, rolling modification days, files-only/projects-only, starred state, note state, and tags (including tag names with commas, with automatic mutual exclusion against "untagged").
+- **Live Preview & Non-Destructive Refresh**: Editing rules evaluates live against the entire index—showing total matches and up to 8 most recently modified samples—without applying active search or temporary filters. Saving refreshes the active list while keeping your current search and filters intact. Only rules are saved; original files remain untouched.
 
-Filters combine with keywords, pasted paths, and the current sidebar scope. They persist across folders until you clear them or reload the page. Removing filters keeps the search text. Toolbar mirror exports include matches on every page. Batch exports include only selected items.
+### 3. Spacebar QuickLook Preview
 
-**Smart collections** — Create, edit, or duplicate saved rule views from the sidebar. Rules can filter by category, extensions, filename, path, file size range, recent modification days, files or projects, star state, tags, and note state. Live preview evaluates against the entire index—showing total matches and up to 8 most recently modified samples—without applying your active search or temporary filters. Saving updates the active list while keeping current search terms and temporary filters intact. Only rules are stored; original files stay untouched.
-
-### 2. Spacebar QuickLook Preview (with Static HTML Preview)
-Press **`Space`** on any item to launch a full-size preview overlay and flip through images, audio, video, PDFs, code, or project trees using **`← / →`**. HTML opens as source code. The optional isolated static view displays up to 64 KiB without scripts or external resources.
-
-**ZIP directory preview** — Select a ZIP for a summary or press Space to browse folders. Use `Ctrl / Cmd + F` to search paths and filenames across folders. Separate keywords with spaces. Choose **所在目录** on a match to reveal it in its folder, or press `Esc` in the search field to clear the query. Sizes and encryption flags come from directory metadata. Preview never extracts, executes, or verifies member contents. It uses a GBK fallback for some older Chinese filenames.
-
-The central directory must fit within 2 MiB. The preview lists up to 2,000 entries and 131,072 path characters, skipping excessively deep, long, or unsafe paths. Search covers the displayed subset. Totals still describe the entire archive.
+Press **`Space`** (or double-click) on any item to open a full-size preview overlay and step through loaded items with **`←` / `→`**:
 
 <div align="center">
   <img src="./docs/screenshots/quicklook-preview.png" alt="Spacebar QuickLook Preview" width="94%" />
 </div>
 
-**Office QuickLook** extracts Word text and tables (.docx), Excel sheets (.xlsx), and slide text (.pptx). Switch sheets or slides and copy the current excerpt. It does not run macros, calculate formulas, or reproduce images and page layout.
+- **Media, PDF, Code & Isolated HTML Preview**: Preview images, audio, video, PDFs, code, and project trees. HTML opens as source code with an optional isolated static preview (up to 64 KiB, no scripts, no external resources).
+- **Read-Only Office QuickLook (`.docx` / `.xlsx` / `.pptx`)**:
+  - Extracts Word paragraphs and tables, Excel sheets, and PowerPoint slide text with sheet/slide switching and one-click excerpt copy. Never executes macros, recalculates formulas, or reproduces images/final print layout.
+  - **Formatted / Raw Excel Toggle**: Offers formatted vs. raw display for common dates (YYYY-MM-DD), times, percentages, decimals, thousands separators, and zero padding (formulas show cached values; complex formats fall back to raw). Search and copy follow the selected mode and display the cell address.
+  - **Cross-Page Find**: Press `Ctrl / Cmd + F` to search across sheets and slides (`Enter` / `Shift + Enter` to step through matches, `Esc` to stay on the current page).
+  - **Safety Limits**: Up to 64 MiB per file, 4 MiB per XML part, 10 MiB total XML, ~65,536 extracted characters (first 10 visible sheets × 60 non-empty rows × 16 columns, or first 30 visible slides).
+- **Read-Only ZIP Directory QuickLook**:
+  - Browse nested folders, uncompressed sizes, entry counts, and encryption flags without extracting or executing archive contents. Uses a GBK fallback for legacy Chinese filenames without UTF-8 flags.
+  - Press `Ctrl / Cmd + F` to search paths and filenames across folders (space-separated keywords) and jump directly to a match's parent folder with highlighting.
+  - **Safety Limits**: Central directory ≤ 2 MiB, up to 2,000 listed entries and 131,072 total path characters; excessively deep, long, or unsafe paths are skipped.
 
-Excel previews offer a formatted/raw toggle for common dates, times, percentages, decimals, thousands separators and zero padding. Dates use year-month-day order. Complex formats fall back to raw values. Formulas show cached results only. Find and copy use the selected view, and search results show the cell address.
+### 4. Undoable Batch Operations & Read-Only Health Checkup
 
-Previews are limited to 64 MiB files, 4 MiB per XML part, 10 MiB total XML, and about 65,536 characters. The viewer displays up to 10 visible sheets with up to 60 nonempty visible rows and the first 16 columns per sheet, or up to 30 visible slides.
+- **Safe Batch Edits**: Multi-select supports batch star, batch tags (add / remove / replace), and batch mirror export (up to 5,000 items and 200 tags per operation). Replacing or clearing tags requires confirmation. Batch star and tag changes can be undone within **60 seconds via `Ctrl / Cmd + Z`**, preserving manual/automatic tag sources while skipping missing, replaced, or concurrently modified entries.
+- **Read-Only Duplicate & Space Checkup**: Head/tail fingerprinting narrows candidates before full **SHA-256** verification. The initial pass checks up to the 100 largest groups with an on-demand full check (unverified files are excluded from confirmed duplicates), alongside Top 20 largest files and protected projects.
+- **Filter, Compare & Export CSV**: Filter duplicate groups by name or path, sort by estimated redundancy, single-file size, or copy count, and expand a group to compare sibling copies. Copy-paths and CSV export cover all matching rows (including collapsed groups) while excluding extra comparison rows. Review full local paths in exported CSV files before sharing.
 
-Press `Ctrl / Cmd + F` in Office QuickLook to search the extracted text across sheets and slides. Use `Enter` and `Shift + Enter` to move between matches. Press `Esc` in the search bar to stay on the current page.
+### 5. Built-In Folder Browser & Lossless Windows Mirror Export
 
-### 3. Read-Only Health Checkup Center
-Head/tail fingerprinting narrows duplicate candidates before full **SHA-256** verification. The initial pass checks up to 100 groups, largest first; choose a full check to verify the rest. Unverified files are not counted as confirmed duplicates.
-
-Filter duplicate groups by name or path and sort by estimated redundant bytes, individual file size, or copy count. Expand a group to compare other copies alongside the matches. Copy and CSV export include every match, even in collapsed groups, and exclude the extra comparison rows. Check the full local paths before sharing. Estimated redundancy assumes one copy is kept per group. Hardlinks may reduce the actual space savings.
-
-### 4. In-App Local Folder Browser & Lossless Mirror Export
-Choose **导出镜像** (Export mirror), then **预览导出** (Preview). Check the counts and output location before selecting **确认导出** (Confirm). Export covers **all matches** for the current filters, not just the loaded results. Choose Windows shortcuts or same-drive hardlinks. The target cannot overlap a mounted directory. Narrow the filters if more than 5,000 items match. Use a new output folder if a previous mirror lacks a local record or its manifest changed.
-
-**Hardlinks are not backups.** Editing a hardlink changes the original file.
+- **In-App Local Folder Browser**: Browse drives, subdirectories, and quick local folders right inside the app, with an optional native system folder dialog fallback.
+- **Two-Step Previewable Mirror Export**: Choose **导出镜像** (Export mirror) → **预览导出** (Preview) to review match counts and output destination before confirming. Toolbar export covers **all matches** for the current filters (not just loaded rows); batch export covers selected items. Supports Windows `.lnk` shortcuts or same-drive hardlinks (up to 5,000 items), rejecting destinations that overlap mounted folders.
+- **Hardlink Caution**: Hardlinks are not backups—editing a hardlink modifies the original file. Use a fresh output directory if an older mirror lacks a local receipt or its manifest changed.
 
 ---
 
 ## Quick Start
 
-### Prerequisites
-- **Python 3.11+**
-- **Node.js 20+** (for building the frontend console)
+### Option 1: Download Portable Windows EXE (Recommended)
 
-### One-Command Launch on Windows
+No Python or Node.js required. Download the standalone **`Findex.exe`** (~25 MB) from **[GitHub Releases](https://github.com/Daizhdd/findex/releases/latest)** and double-click to launch:
+
+- **Native Desktop Window**: Runs inside a native Windows window powered by the built-in Edge WebView2 runtime with no console window; closing the window cleanly stops the local server and file watcher.
+- **Portable Data Folder**: Stores the SQLite index, thumbnails, and UI preferences in a sibling `data\` folder next to `Findex.exe`.
+- **Automatic Port Fallback**: Prefers `127.0.0.1:8765` and automatically binds an ephemeral loopback port if `8765` is busy.
+
+### Option 2: One-Command Launch from Source (Windows)
+
+Prerequisites: **Python 3.11+** and **Node.js 20+**.
 
 ```powershell
 git clone https://github.com/Daizhdd/findex.git
@@ -107,28 +131,22 @@ cd findex
 .\start.ps1
 ```
 
-Use a non-admin PowerShell session that permits local scripts. First launch downloads dependencies. Later runs compare inputs and build outputs. Use `.\start.ps1 -PrepareOnly` to build without serving, or `-Rebuild` to refresh dependencies and rebuild.
+Run in a non-admin PowerShell session permitting local scripts. Use `.\start.ps1 -PrepareOnly` to build without serving, or `-Rebuild` to refresh dependencies and rebuild. Open **http://127.0.0.1:8765**, mount a folder, and press `Ctrl + K` to search. See [Local Access Guide](./docs/local-access.md) for loopback and same-origin details.
 
-Open **http://127.0.0.1:8765**. Keep the server on loopback. Use the Vite proxy during development: browser API calls must be same-origin. CLI writes require a matching `Origin: http://127.0.0.1:8765` header. This protects against other web pages, not local programs.
+> Unmounting keeps original files untouched, but removes the folder's index entries, stars, tag links, and notes.
 
-To index your first folder, choose **挂载目录** (Mount folder) → **浏览文件夹** (Browse), select a directory, and click **确认挂载并扫描** (Mount and scan). Once scanning finishes, press `Ctrl + K` to search.
-
-Unmounting keeps the original files but clears the folder’s index, stars, tag assignments, and notes, including those for temporarily unavailable files.
-
-### Standalone Windows Desktop EXE (Portable Single File)
-
-Download the portable `Findex.exe` from [GitHub Releases](https://github.com/Daizhdd/findex/releases), or build it locally on Windows:
+### Option 3: Build the Portable EXE Locally
 
 ```powershell
 .\packaging\build_exe.ps1
 ```
 
-The standalone executable is written to `dist\Findex.exe`. Double-clicking launches a native desktop window powered by the system Edge WebView2 runtime with no console window, and closing the window cleanly stops the local index server and file watcher. Portable data (SQLite index, thumbnails, and UI preferences) is stored in a sibling `data\` folder next to `Findex.exe`. If port `8765` is busy, it automatically binds an ephemeral loopback port.
+Builds the frontend, generates the multi-resolution app icon, and outputs a standalone single-file `dist\Findex.exe`.
 
-### Development Mode
+### Option 4: Development Mode & Tests
 
 ```bash
-# Backend (port 8765)
+# 1. Backend API (port 8765)
 cd backend
 python -m venv .venv
 # Windows: .venv\Scripts\activate
@@ -136,15 +154,12 @@ python -m venv .venv
 pip install -r requirements.txt
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8765 --no-proxy-headers
 
-# Frontend (port 5173, proxies /api to 8765)
+# 2. Frontend dev server (port 5173, proxies /api to 8765)
 cd frontend
 npm ci
 npm run dev
-```
 
-### Run Backend Tests
-
-```bash
+# 3. Full backend test suite (218 tests)
 cd backend
 pytest -v
 ```
@@ -155,19 +170,20 @@ pytest -v
 
 | Shortcut | Action |
 | :--- | :--- |
-| `/` or `Ctrl + K` | Focus search for filenames, Chinese Pinyin (full/initials), paths, notes, or tags |
-| `Ctrl + B` | Toggle the sidebar |
-| `Enter` | From search, focus the first result once loaded. On a file, open details |
-| Arrow keys, `Home` / `End` | Move between files or jump to the first / last loaded item |
-| `Ctrl / Cmd + Click` | Toggle multi-select on an item to reveal the floating batch action bar |
+| `/` or `Ctrl + K` | Focus search (filenames, Chinese Pinyin full/initials, paths, notes, tags) |
+| `Ctrl + B` | Toggle sidebar |
+| `Enter` | From search, jump to the first result; on a file, open details |
+| Arrow keys, `Home` / `End` | Move focus or jump to the first / last loaded item |
+| `Ctrl / Cmd + Click` | Toggle multi-select to show the floating batch bar |
 | `Shift + Click` | Select a contiguous range of loaded items |
-| `Ctrl / Cmd + A` | Select all currently loaded items |
-| `Ctrl / Cmd + C` | Copy selected paths in display order, one per line. Paste quoted paths into search to find those exact files within the current filters |
-| `Ctrl / Cmd + Z` | Undo the last batch star or tag edit within 60 seconds while the undo bar is visible. Text fields keep their own undo behavior |
-| `Space` or double-click a file | Open QuickLook. Use `←` / `→` to move between loaded files |
-| `Esc` | Clear search/multi-selection, or close the active preview, details pane, or dialog |
+| `Ctrl / Cmd + A` | Select all loaded items in the current view |
+| `Ctrl / Cmd + C` | Copy selected full paths in display order (paste back into search for exact lookup) |
+| `Ctrl / Cmd + Z` | Undo the last batch star/tag edit within 60 seconds (text fields keep native undo) |
+| `Space` or double-click | Open QuickLook preview (`←` / `→` to browse adjacent files) |
+| `Ctrl / Cmd + F` | Find inside Office or ZIP QuickLook (`Enter` / `Shift + Enter` to step through matches) |
+| `Esc` | Clear search or selection, or close active preview, drawer, or dialog |
 
-Batch edits accept up to 5,000 items and 200 selected tags. Replacing or clearing tags requires confirmation. Undo restores only the affected field, including each tag's original source. It skips missing entries, indexed replacements and entries whose affected field has since changed. All tabs share one undo record, which expires on the next batch edit or service restart. Mirror exports cannot be undone.
+<sub>All tabs share a single undo record, which expires on the next batch edit or server restart. Mirror exports cannot be undone.</sub>
 
 ---
 
@@ -179,13 +195,56 @@ flowchart LR
     FS --> Watch["Watchdog Live Sync"]
     Scan --> DB["Local SQLite Index"]
     Watch --> DB
-    DB --> API["FastAPI Local Server"]
+    DB --> API["FastAPI Local Server (Same-Origin Guard)"]
     API --> UI["React 19 + Tailwind CSS Console"]
-    API --> Action["Safe OS Actions: Open / Reveal / Lossless Mirror"]
+    API --> Desktop["Windows Desktop EXE (WebView2 Portable)"]
+    API --> Preview["Read-Only Previews (Office / ZIP / Media / HTML)"]
+    API --> Action["Safe OS Actions (Open / Reveal / Lossless Mirror)"]
+```
+
+### Project Layout
+
+```text
+findex/
+├── start.ps1                   # Windows one-command setup & launch script
+├── packaging/
+│   ├── build_exe.ps1           # Windows portable single-file EXE build script
+│   ├── make_icon.py            # Multi-resolution app icon generator
+│   └── requirements-desktop.txt
+├── backend/
+│   ├── desktop.py              # Native Windows WebView2 desktop launcher
+│   ├── requirements.txt
+│   ├── app/                    # FastAPI app, SQLite DB, scanner, watcher, previews, undo, actions
+│   └── tests/                  # 11 test modules, 218 automated tests
+├── frontend/
+│   └── src/                    # React 19 + Tailwind v4 workbench UI
+└── docs/
+    ├── local-access.md         # Localhost & same-origin access guide
+    ├── AI_ARCHITECTURE.md      # Pluggable AI extension blueprint
+    └── screenshots/            # Documentation screenshots
 ```
 
 ---
 
-## License
+## Roadmap
 
-Released under the [MIT License](./LICENSE). See [CONTRIBUTING.md](./CONTRIBUTING.md) to get involved.
+- [x] Zero-intrusion SQLite index + Watchdog real-time background sync
+- [x] Automatic project folding protection (Git / Node / Python / Rust / Obsidian / portable apps)
+- [x] Virtual auto-categorization + multi-dimensional tags + Chinese Pinyin search
+- [x] Composable advanced filters (extensions, size, modification dates, tags, notes)
+- [x] Visual Smart Collection editor (edit, duplicate, live 8-item preview, full rule form)
+- [x] Spacebar QuickLook (media, isolated HTML, Office cross-page search, read-only ZIP browser)
+- [x] Read-only Health Checkup (SHA-256 deduplication, filtering, comparison, CSV export, top files)
+- [x] Batch tagging & starring with 60-second `Ctrl + Z` undo and replace confirmation
+- [x] Previewable lossless Windows mirror export (`.lnk` shortcuts / same-drive hardlinks)
+- [x] Standalone portable Windows desktop EXE (Edge WebView2 native window)
+- [ ] System tray residency & optional launch at login
+- [ ] Pluggable AI summaries & auto-tagging (local Ollama / OpenAI-compatible API, see [AI Architecture](./docs/AI_ARCHITECTURE.md))
+
+---
+
+## Contributing & License
+
+Issues and Pull Requests are welcome! Please check [CONTRIBUTING.md](./CONTRIBUTING.md) before submitting changes.
+
+Released under the [MIT License](./LICENSE).
