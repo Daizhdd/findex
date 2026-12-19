@@ -114,6 +114,16 @@ cd findex
 
 移除挂载不会删除原文件，但会清除该目录的索引、星标、标签关联和备注，包括暂时失联的条目。
 
+### Windows 独立桌面版 EXE（便携单文件）
+
+也可以直接从 [GitHub Releases](https://github.com/Daizhdd/findex/releases) 下载独立单文件 `Findex.exe`，或在本机自行打包：
+
+```powershell
+.\packaging\build_exe.ps1
+```
+
+产物输出到 `dist\Findex.exe`。双击直接弹出基于系统 Edge WebView2 的原生桌面窗口（无终端黑框），关闭窗口自动停止后台索引服务并退出。便携模式下索引数据库、缩略图和界面偏好保存在 `Findex.exe` 同级的 `data\` 目录中；若默认 `8765` 端口已被占用会自动切换本地空闲端口。
+
 ### 手动开发模式（前后端热重载）
 
 ```bash

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent.parent
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR.parent)) if IS_FROZEN else BASE_DIR.parent
+FRONTEND_DIST_DIR = BUNDLE_DIR / "frontend" / "dist"
 DATA_DIR = Path(os.environ.get("FINDEX_DATA_DIR", str(BASE_DIR / "data")))
 DB_PATH = DATA_DIR / "findex.db"
 THUMB_DIR = DATA_DIR / "thumbs"
