@@ -3,6 +3,9 @@ import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Sparkles, S
 import { api, type BatchReceipt } from './api'
 import { useEntries } from './useEntries'
 import { useMultiSelect } from './hooks/useMultiSelect'
+import { useAgentEvents } from './hooks/useAgentEvents'
+import { AgentWorkbenchModal } from './components/AgentWorkbenchModal'
+import type { AgentProposal } from './components/agentTypes'
 import { BatchActionBar, type BatchTagMode } from './components/BatchActionBar'
 import { CollectionModal } from './components/CollectionModal'
 import { DetailDrawer } from './components/DetailDrawer'
@@ -84,6 +87,7 @@ export default function App() {
   const [quickLookEntry, setQuickLookEntry] = useState<EntryItem | null>(null)
   const [showMountModal, setShowMountModal] = useState(false)
   const [showDiscoveryModal, setShowDiscoveryModal] = useState(false)
+  const [showAgent, setShowAgent] = useState(false)
   const [scanJob, setScanJob] = useState<ScanJobStatus | null>(null)
   const [cancellingJob, setCancellingJob] = useState(false)
   const dismissedJobId = useRef<string | null>(null)
@@ -99,6 +103,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [undo, setUndo] = useState<{ token: string; message: string; expires: number } | null>(null)
   const [undoing, setUndoing] = useState(false)
+  const [undoneToken, setUndoneToken] = useState<string>()
 
   useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -127,6 +132,10 @@ export default function App() {
       const data = await api.getOverview(controller.signal)
       if (controller.signal.aborted) return
       setOverview(data)
+      setActiveNav(nav => {
+        if (nav.type === 'collection' && !data.collections.some(c => c.id === nav.collectionId)) return { type: 'all' }
+        return nav
+      })
       setOverviewError('')
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -196,10 +205,64 @@ export default function App() {
     setQuickLookEntry(reconcile)
   }, [entries, health, loadingEntries, listError])
 
-  const refreshAll = useCallback(() => {
+  const [reportRefresh, setReportRefresh] = useState(0)
+  const refreshEntries = useCallback(() => {
     refresh()
+    if (health) setReportRefresh(value => value + 1)
+  }, [refresh, health])
+  const refreshAll = useCallback(() => {
+    refreshEntries()
     return fetchOverview()
-  }, [fetchOverview, refresh])
+  }, [fetchOverview, refreshEntries])
+
+  // Keep the first deadline so a continuous stream cannot postpone refreshes.
+  const agentRefresh = useRef({ timer: undefined as number | undefined, entries: false, overview: false })
+  useEffect(() => () => window.clearTimeout(agentRefresh.current.timer), [])
+  function queueAgentRefresh(entries: boolean, overview: boolean) {
+    if (!entries && !overview) return
+    const pending = agentRefresh.current
+    pending.entries ||= entries
+    pending.overview ||= overview
+    if (pending.timer !== undefined) return
+    pending.timer = window.setTimeout(() => {
+      pending.timer = undefined
+      if (pending.entries) refreshEntries()
+      if (pending.overview) void fetchOverview()
+      pending.entries = pending.overview = false
+    }, 150)
+  }
+
+  const localDecision = useRef<Pick<AgentProposal, 'id' | 'status'> | null>(null)
+  const { connection, revision, pendingProposals } = useAgentEvents(overview?.agent_summary, (event) => {
+    queueAgentRefresh(event.refresh_entries === true, event.refresh_overview === true)
+    // A delayed broadcast must not replace the more detailed local result toast.
+    const decision = localDecision.current
+    const local = decision && event.proposal_id === decision.id && event.event_type === 'agent_proposal_' + decision.status
+    if (event.message && !local) notify(event.message)
+    if (event.undo_token) {
+      setUndo({
+        token: event.undo_token,
+        message: event.message,
+        expires: Date.now() + (event.undo_seconds ?? 60) * 1000,
+      })
+    } else if (event.event_type === 'agent_undo' || event.event_type.startsWith('agent_batch_')) {
+      setUndo(null)
+    }
+  }, () => queueAgentRefresh(true, true))
+
+  // Health selections come from a report, outside the paginated entry list.
+  const reportEntryId = health ? selectedEntry?.id : undefined
+  useEffect(() => {
+    if (reportEntryId === undefined) return
+    let live = true
+    api.getEntry(reportEntryId).then((entry) => {
+      if (!live) return
+      const reconcile = (current: EntryItem | null) => current?.id === entry.id ? entry : current
+      setSelectedEntry(reconcile)
+      setQuickLookEntry(reconcile)
+    }).catch(() => {})
+    return () => { live = false }
+  }, [reportEntryId, reportRefresh])
 
   useEffect(() => {
     let active = true
@@ -414,17 +477,20 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [undo])
 
-  const undoBatch = useCallback(async () => {
-    if (!undo || undoing) return
+  const undoBatch = useCallback(async (token = undo?.token) => {
+    if (!token || undoing) return false
     setUndoing(true)
     try {
-      const { restored, skipped } = await api.undoBatch(undo.token)
+      const { restored, skipped } = await api.undoBatch(token)
+      setUndoneToken(token)
       notify(`已恢复 ${restored} 项${skipped ? `，跳过 ${skipped} 项已变更或失联的记录` : ''}`)
-      await refreshAll()
+      void refreshAll()
+      return true
     } catch (err) {
-      notify(err instanceof Error ? err.message : '撤销失败')
+      notify(err instanceof Error ? err.message : '撤销失败，记录可能已过期或失效')
+      return false
     } finally {
-      setUndo((current) => current === undo ? null : current)
+      setUndo((current) => current?.token === token ? null : current)
       setUndoing(false)
     }
   }, [undo, undoing, notify, refreshAll])
@@ -476,7 +542,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -643,6 +709,9 @@ export default function App() {
           onScanAll={handleScanAll}
           scanning={scanning}
           onOpenMountModal={addMount}
+          onOpenAgent={() => setShowAgent(true)}
+          agentConnection={connection}
+          pendingProposals={pendingProposals}
           onOpenMirrorModal={() => {
             setMirrorEntryIds(undefined)
             setShowMirrorModal(true)
@@ -674,7 +743,7 @@ export default function App() {
           <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--forest-soft)] px-[var(--gutter)] py-1.5 text-[12.5px] text-[var(--forest)]">
             <span role="status" className="min-w-0 flex-1">{undo.message}</span>
             <UndoCountdown key={undo.token} expires={undo.expires} />
-            <button type="button" onClick={undoBatch} disabled={undoing} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z"
+            <button type="button" onClick={() => void undoBatch()} disabled={undoing} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z"
               className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 font-medium hover:bg-[var(--bg-surface)]">
               <Undo2 size={15} />{undoing ? '撤销中…' : '撤销'}
               <kbd className="hidden text-[11px] opacity-75 sm:inline">Ctrl Z</kbd>
@@ -805,7 +874,7 @@ export default function App() {
           {selectedEntry && (
             <DetailDrawer
               key={selectedEntry.id}
-              covered={Boolean(quickLookEntry)}
+              covered={Boolean(quickLookEntry) || showAgent}
               entry={selectedEntry}
               allTags={overview?.tags || []}
               onClose={() => setSelectedEntry(null)}
@@ -853,6 +922,26 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {showAgent && (
+        <AgentWorkbenchModal
+          connection={connection}
+          revision={revision}
+          pendingProposals={pendingProposals}
+          onClose={() => setShowAgent(false)}
+          onDecision={(proposal, message) => {
+            localDecision.current = { id: proposal.id, status: proposal.status }
+            notify(message)
+            // The live stream owns refreshes while connected. Fall back during outages.
+            if (connection !== 'connected') queueAgentRefresh(proposal.status !== 'rejected', true)
+          }}
+          onUndo={undoBatch}
+          activeUndoToken={undo?.token}
+          undoneToken={undoneToken}
+          onNotify={notify}
+          toast={toast}
+        />
+      )}
+
       {showFilters && (
         <EntryFilterDialog
           value={filters}
@@ -955,7 +1044,7 @@ export default function App() {
       )}
 
       {/* Subtle Bottom Toast */}
-      {toast && (
+      {toast && !showAgent && (
         <div
           role="status"
           className={`fixed left-1/2 w-max max-w-[min(90vw,600px)] break-all -translate-x-1/2 z-[100] px-4 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--bg-surface)] text-[12.5px] font-medium shadow-lg animate-modal pointer-events-none transition-all ${

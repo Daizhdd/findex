@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import hmac
+import json
 import mimetypes
 import os
 import sqlite3
@@ -9,8 +12,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
@@ -23,9 +26,11 @@ from .actions import (
     pick_directory,
     reveal_in_explorer,
 )
+from .agent_service import build_agent_status, execute_mcp_tool
 from .config import (
     BASE_DIR,
     CATEGORY_META,
+    DATA_DIR,
     FRONTEND_DIST_DIR,
     IS_FROZEN,
     TEXT_PREVIEW_EXTS,
@@ -34,9 +39,13 @@ from .config import (
 )
 from .db import Database
 from .discovery import discover_local_sources
-from .local_access import LocalAccessMiddleware
+from .local_access import INTERNAL_TOKEN_HEADER, LocalAccessMiddleware
 from .models import (
     ActionRequest,
+    AgentMcpCallRequest,
+    AgentProposalCreate,
+    AgentProposalReject,
+    BatchNotesRequest,
     BatchStarRequest,
     BatchTagsRequest,
     BatchUndoRequest,
@@ -53,39 +62,66 @@ from .models import (
     TagCreate,
 )
 from .office_preview import office_preview
+from .runtime_state import (
+    AgentEventHub,
+    clear_runtime_info,
+    generate_internal_token,
+    write_runtime_info,
+)
 from .scan_jobs import ScanJobManager
 from .scanner import resolve_exact_duplicates, scan_mount
 from .watcher import WatcherManager
 from .zip_preview import zip_preview
 
 
-def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> FastAPI:
+def create_app(
+    db_path: Path | None = None,
+    enable_watcher: bool = True,
+    runtime_url: str | None = None,
+) -> FastAPI:
     db = Database(db_path=db_path)
     watcher = WatcherManager(db=db)
     scan_jobs = ScanJobManager(db=db, watcher=watcher)
+    event_hub = AgentEventHub()
+    internal_token = generate_internal_token()
+    effective_runtime_url = runtime_url or os.environ.get("FINDEX_RUNTIME_URL") or None
+    runtime_data_dir = db.db_path.parent if db_path is not None else DATA_DIR
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         THUMB_DIR.mkdir(parents=True, exist_ok=True)
+        if effective_runtime_url:
+            write_runtime_info(
+                url=effective_runtime_url,
+                token=internal_token,
+                db_path=db.db_path,
+                data_dir=runtime_data_dir,
+            )
         if enable_watcher:
             watcher.start()
-        yield
-        scan_jobs.shutdown()
-        if enable_watcher:
-            watcher.stop()
+        try:
+            yield
+        finally:
+            if effective_runtime_url:
+                clear_runtime_info(data_dir=runtime_data_dir, pid=os.getpid())
+            scan_jobs.shutdown()
+            if enable_watcher:
+                watcher.stop()
 
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="0.1.0",
+        version="1.0.0",
         lifespan=lifespan,
     )
 
-    app.add_middleware(LocalAccessMiddleware)
+    app.add_middleware(LocalAccessMiddleware, internal_token=internal_token)
 
     app.state.db = db
     app.state.watcher = watcher
     app.state.scan_jobs = scan_jobs
+    app.state.event_hub = event_hub
+    app.state.internal_token = internal_token
 
     # ---------- System & Overview ----------
     @app.get("/api/health")
@@ -107,6 +143,10 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             "tags": db.list_tags(),
             "watcher": watcher.status(),
             "activities": db.list_activities(limit=20),
+            "agent_summary": {
+                "revision": event_hub.revision,
+                "pending_proposals": db.count_pending_proposals(),
+            },
         }
 
     # ---------- Mounts ----------
@@ -259,6 +299,22 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             restored, skipped = db.undo_batch(body.token)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        msg = f"撤销批量操作，恢复 {restored} 项" + (f"，跳过 {skipped} 项" if skipped else "")
+        db.record_agent_audit(
+            tool_name="batch_undo",
+            level="L2",
+            summary=msg,
+            affected_count=restored,
+            detail={"restored": restored, "skipped": skipped},
+            agent_name="用户操作",
+        )
+        event_hub.publish(
+            event_type="batch_undo",
+            message=msg,
+            pending_proposals=db.count_pending_proposals(),
+            refresh_entries=True,
+            refresh_overview=True,
+        )
         return {"ok": True, "restored": restored, "skipped": skipped}
 
     @app.get("/api/entries/{entry_id}")
@@ -526,6 +582,239 @@ def create_app(db_path: Path | None = None, enable_watcher: bool = True) -> Fast
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"镜像导出失败：{exc}") from exc
+
+    # ---------- Agent / MCP Workbench & Live SSE ----------
+    @app.get("/api/agent/status")
+    def api_agent_status() -> dict[str, Any]:
+        return build_agent_status(db, event_hub)
+
+    @app.get("/api/agent/events")
+    async def api_agent_events(request: Request) -> StreamingResponse:
+        sub = event_hub.subscribe()
+        _, queue = sub
+
+        async def _stream():
+            try:
+                ready_payload = json.dumps(
+                    {
+                        "revision": event_hub.revision,
+                        "pending_proposals": db.count_pending_proposals(),
+                    },
+                    ensure_ascii=False,
+                )
+                yield f"event: ready\ndata: {ready_payload}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=20.0)
+                        encoded = json.dumps(item, ensure_ascii=False)
+                        yield f"event: update\ndata: {encoded}\n\n"
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                event_hub.unsubscribe(sub)
+
+        return StreamingResponse(
+            _stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.get("/api/agent/proposals")
+    def api_list_agent_proposals(status: str = "all", limit: int = 50) -> dict[str, Any]:
+        return {
+            "items": db.list_agent_proposals(status=status, limit=limit),
+            "pending_count": db.count_pending_proposals(),
+        }
+
+    @app.post("/api/agent/proposals")
+    def api_create_agent_proposal(body: AgentProposalCreate) -> dict[str, Any]:
+        try:
+            proposal = db.create_agent_proposal(
+                title=body.title,
+                summary=body.summary,
+                agent_name=body.agent_name,
+                actions=[a.model_dump() for a in body.actions],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db.record_agent_audit(
+            tool_name="findex_submit_organization_plan",
+            level="L3",
+            summary=f"提交整理提案「{proposal['title']}」",
+            affected_count=len(proposal["actions"]),
+            detail={"proposal_id": proposal["id"]},
+            agent_name=body.agent_name,
+        )
+        event_hub.publish(
+            event_type="agent_proposal_created",
+            message=f"收到新的 Agent 整理提案「{proposal['title']}」",
+            pending_proposals=db.count_pending_proposals(),
+            refresh_entries=False,
+            refresh_overview=True,
+            proposal_id=proposal["id"],
+        )
+        return proposal
+
+    @app.post("/api/agent/proposals/{proposal_id}/apply")
+    def api_apply_agent_proposal(proposal_id: int) -> dict[str, Any]:
+        try:
+            proposal, result = db.apply_agent_proposal(proposal_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        db.record_agent_audit(
+            tool_name="proposal_apply",
+            level="L3",
+            summary=f"采纳提案「{proposal['title']}」：执行 {result['applied_actions']} 项动作，影响 {result['affected_entries']} 条档案",
+            affected_count=result["affected_entries"],
+            detail={"proposal_id": proposal["id"], **result},
+            agent_name="用户审批",
+        )
+        event_hub.publish(
+            event_type="agent_proposal_applied",
+            message=f"已采纳提案「{proposal['title']}」（影响 {result['affected_entries']} 条档案）",
+            pending_proposals=db.count_pending_proposals(),
+            refresh_entries=True,
+            refresh_overview=True,
+            proposal_id=proposal["id"],
+        )
+        return {"proposal": proposal, "result": result}
+
+    @app.post("/api/agent/proposals/{proposal_id}/reject")
+    def api_reject_agent_proposal(
+        proposal_id: int, body: AgentProposalReject | None = None
+    ) -> dict[str, Any]:
+        reason = body.reason if body else ""
+        try:
+            proposal = db.reject_agent_proposal(proposal_id, reason=reason)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not proposal:
+            raise HTTPException(status_code=404, detail="提案不存在")
+        db.record_agent_audit(
+            tool_name="proposal_reject",
+            level="L3",
+            summary=f"驳回提案「{proposal['title']}」",
+            affected_count=0,
+            detail={"proposal_id": proposal["id"], "reason": reason},
+            agent_name="用户审批",
+        )
+        event_hub.publish(
+            event_type="agent_proposal_rejected",
+            message=f"已驳回提案「{proposal['title']}」",
+            pending_proposals=db.count_pending_proposals(),
+            refresh_entries=False,
+            refresh_overview=True,
+            proposal_id=proposal["id"],
+        )
+        return {"proposal": proposal}
+
+    @app.post("/api/agent/proposals/{proposal_id}/revert")
+    def api_revert_agent_proposal(proposal_id: int) -> dict[str, Any]:
+        try:
+            proposal, restored_entries, removed_collections, skipped_conflicts = (
+                db.revert_agent_proposal(proposal_id)
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        conflict_note = f"，跳过 {skipped_conflicts} 项人工修改冲突" if skipped_conflicts else ""
+        summary_msg = f"回滚提案「{proposal['title']}」：恢复 {restored_entries} 条档案{conflict_note}"
+        db.record_agent_audit(
+            tool_name="proposal_revert",
+            level="L3",
+            summary=summary_msg,
+            affected_count=restored_entries,
+            detail={
+                "proposal_id": proposal["id"],
+                "restored_entries": restored_entries,
+                "removed_collections": removed_collections,
+                "skipped_conflicts": skipped_conflicts,
+            },
+            agent_name="用户审批",
+        )
+        event_hub.publish(
+            event_type="agent_proposal_reverted",
+            message=f"已{summary_msg}",
+            pending_proposals=db.count_pending_proposals(),
+            refresh_entries=True,
+            refresh_overview=True,
+            proposal_id=proposal["id"],
+        )
+        return {
+            "proposal": proposal,
+            "restored_entries": restored_entries,
+            "removed_collections": removed_collections,
+            "skipped_conflicts": skipped_conflicts,
+        }
+
+    @app.get("/api/agent/logs")
+    def api_list_agent_logs(limit: int = 50) -> dict[str, Any]:
+        return {
+            "items": db.list_agent_audit_logs(limit=limit),
+            "active_undo_token": db.active_undo_token(),
+        }
+
+    @app.post("/api/agent/batch/notes")
+    def api_agent_batch_notes(body: BatchNotesRequest) -> dict[str, Any]:
+        receipt = {} if body.with_undo else None
+        try:
+            updated = db.batch_update_notes(body.entry_ids, body.note, mode=body.mode, receipt=receipt)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        verb = "写入" if body.mode == "replace" else "追加"
+        msg = f"批量{verb}备注：影响 {updated} 个文件"
+        db.record_agent_audit(
+            tool_name="findex_batch_note",
+            level="L2",
+            summary=msg,
+            affected_count=updated,
+            detail={"mode": body.mode, "changed": (receipt or {}).get("changed", 0)},
+            undo_token=(receipt or {}).get("undo_token") or "",
+            agent_name="本地 API",
+        )
+        event_hub.publish(
+            event_type="agent_batch_note",
+            message=msg,
+            pending_proposals=db.count_pending_proposals(),
+            refresh_entries=True,
+            refresh_overview=True,
+            undo_token=(receipt or {}).get("undo_token"),
+            undo_seconds=int((receipt or {}).get("undo_seconds") or 0),
+        )
+        return {"ok": True, "updated": updated, "mode": body.mode, **(receipt or {})}
+
+    @app.post("/api/agent/mcp-call")
+    def api_agent_mcp_call(body: AgentMcpCallRequest, request: Request) -> dict[str, Any]:
+        supplied = request.headers.get(INTERNAL_TOKEN_HEADER, "")
+        if not supplied or not hmac.compare_digest(supplied, internal_token):
+            raise HTTPException(status_code=403, detail="仅允许本机 MCP 服务调用内部代理接口")
+        try:
+            result = execute_mcp_tool(
+                db,
+                body.tool_name,
+                body.arguments,
+                event_hub=event_hub,
+                agent_name=body.agent_name,
+                request_id=body.request_id,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "result": result}
 
     # ---------- Serve Built Frontend (Production Single-Process Mode) ----------
     dist_dir = FRONTEND_DIST_DIR if IS_FROZEN else BASE_DIR.parent / "frontend" / "dist"

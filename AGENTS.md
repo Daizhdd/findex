@@ -1,6 +1,6 @@
 # AGENTS.md — 拾序 · Findex 项目记忆与开发约定
 
-> 更新日期：2026-12-19（当前主分支版本：`v0.3.0`）
+> 更新日期：2026-12-23（当前主分支版本：`v1.0.0`）
 > 本文件供跨端/跨会话 Agent（反重力客户端、T3 Code 等）快速接续上下文，记录架构决策、硬约束、已验证避坑经验与阶段进度。
 
 ---
@@ -27,11 +27,13 @@
 | **PR #9** | 中英文 `README.md` / `README_EN.md` 结构化重构与 GitHub Topics 完善 |
 | **PR #10** | 「一键收纳本机资料」向导（自动探测常用个人目录与非系统固定数据盘、父子重叠检测、27 项全盘降噪与敏感目录黑名单）、后台异步批量扫描引擎与顶部实时进度条（支持安全取消） |
 | **PR #11 / v0.3.0** | SQLite FTS5 Trigram 全文检索加速（含 3 条触发器自动同步与 5 条复合覆盖索引、旧库自动重建）+ 挂载目录三模式同步开关（`realtime` / `interval` / `manual`，数据盘默认每 30 分钟定时同步） |
+| **v1.0.0** | **Findex MCP Agent 零侵入操作台**：零依赖标准 JSON-RPC 2.0 over stdio MCP Server（`Findex.exe --mcp` / `python -m app.mcp_server`）、19 个 L1/L2/L3 分级安全工具、桌面端回环 Token + SSE 实时联动、L3 人类审批提案箱（字段级冲突保护 + 文件身份校验 + 一键回滚）、前端三 Tab 操作台与一键复制客户端配置、200 文件基准测试靶场生成器（`scripts/create_mcp_benchmark_vault.py`） |
 
-- **当前验证基线**：13 个后端测试模块，**225 passed, 1 skipped**（Windows 符号链接测试按平台跳过）；前端 `tsc -b && vite build` 零报错；`v0.3.0` 独立便携 `Findex.exe`（25.44 MB）已通过脱离源码目录 GUI + FTS5 + 本机发现与关窗退出实测。
+- **当前验证基线**：14 个后端测试模块，**238 passed, 1 skipped**；前端 `tsc -b && vite build` 零报错；独立单文件 `Findex.exe`（25.53 MB）已通过脱离源码目录 `--smoke-test`、真机原生窗口 SSE 实时联动与 `--mcp` 管道端到端实测。
 - **下一阶段路线（Roadmap）**：
-  - [ ] 系统托盘常驻与可选开机自启
-  - [ ] 可插拔 AI 智能摘要与自动打标（本地 Ollama / OpenAI 兼容接口，设计蓝图见 `docs/AI_ARCHITECTURE.md`）
+  - [ ] X 账号 `@mofangEnthusias` 分屏视频发版宣传 + 5 大模型驱动 Findex MCP 性价比横评
+  - [ ] 系统托盘常驻、单例防多开与可选开机自启
+  - [ ] 内置可插拔 AI 智能摘要与自动打标（本地 Ollama / OpenAI 兼容接口，设计蓝图见 `docs/AI_ARCHITECTURE.md`）
 
 ---
 
@@ -45,11 +47,12 @@
 - `app/scan_jobs.py`：单任务串行后台异步收纳管理器（同批次父子去重、实时进度快照、可取消中断、409 并发互斥、应用退出优雅停机）。
 - `app/scanner.py`：零侵入只读扫描器、工程折叠、可选 `progress_cb` 节流回调与 `cancel_event` 安全取消（`ScanCancelledError`）、分段 SHA-256 查重。
 - `app/watcher.py`：支持 `realtime`（Watchdog 实时监听）、`interval`（后台周期增量同步）、`manual`（仅手动触发）三模式调度。
-- `app/office_preview.py` / `app/excel_formats.py` / `app/zip_preview.py` / `app/pinyin.py` / `app/batch_undo.py` / `app/actions.py` / `app/local_access.py`：只读快览、拼音检索、撤销与安全本地动作。
+- `app/office_preview.py` / `app/excel_formats.py` / `app/zip_preview.py` / `app/pinyin.py` / `app/batch_undo.py` / `app/actions.py` / `app/local_access.py`：只读快览、拼音检索、撤销（含星标/标签/备注）与安全本地动作。
+- `app/agent_service.py` / `app/mcp_server.py` / `app/runtime_state.py`：19 个 L1/L2/L3 MCP 工具、安全只读内容摘录、零依赖 stdio MCP 服务、回环 `runtime.json` 发现与 SSE `AgentEventHub`（契约见 `docs/MCP_ARCHITECTURE.md`）。
 
 ### 前端（`frontend/src/`）
-- `App.tsx` / `api.ts` / `types.ts` / `useEntries.ts`：工作台主控、后台任务 600ms 轮询刷新、全局快捷键。
-- 核心新组件：`DiscoveryModal.tsx`、`ScanJobBanner.tsx`、`MountSyncModeControl.tsx`、`CollectionModal.tsx`、`CollectionRulesEditor.tsx`、`collectionRulesModel.ts`、`OfficePreview.tsx`、`ZipPreview.tsx`、`HealthDuplicates.tsx`、`EntryFilters.tsx`。
+- `App.tsx` / `api.ts` / `types.ts` / `useEntries.ts` / `hooks/useAgentEvents.ts`：工作台主控、SSE 实时同步与防抖刷新、后台任务轮询、全局快捷键。
+- 核心新组件：`AgentWorkbenchModal.tsx`、`AgentProposalCard.tsx`、`DiscoveryModal.tsx`、`ScanJobBanner.tsx`、`MountSyncModeControl.tsx`、`CollectionModal.tsx`、`CollectionRulesEditor.tsx`、`collectionRulesModel.ts`、`OfficePreview.tsx`、`ZipPreview.tsx`、`HealthDuplicates.tsx`、`EntryFilters.tsx`。
 
 ### 桌面打包（`packaging/`）
 - `packaging/build_exe.ps1`：一键构建前端、生成 `findex.ico`、调用 PyInstaller 输出单文件便携 `dist/Findex.exe`。
@@ -76,6 +79,11 @@
    - 外部内容虚拟表与 `CREATE TRIGGER ... BEGIN ...; END` 不能在 `BEGIN IMMEDIATE` 中用 `executescript()`，也不能按 `";\n"` 拆分，必须以显式语句元组 `FTS5_STATEMENTS` 逐条执行。
    - `idx_entries_active_*` 依赖迁移新增列 `missing_since`，必须在 `ALTER TABLE` 迁移之后创建。
    - `trigram` 仅加速 ≥3 字符的检索词（用双引号转义防语法注入）；1–2 字符超短词自动回退精确 `LIKE`。
+6. **MCP 单文件打包与安全边界细节**：
+   - `desktop.py` 必须在 `--mcp` 分流之后再 `from app.main import create_app`（保留 `from app.config import DATA_DIR, FRONTEND_DIST_DIR` 在顶层兼容 `test_desktop.py`），避免 `--mcp --db` 启动时误创建默认库；`build_exe.ps1` 须显式加 `--hidden-import app.mcp_server / app.agent_service / app.runtime_state`。
+   - `runtime.json` 必须纳入 `scanner.is_index_artifact` 排除并限制权限（Windows `icacls` 仅授予当前用户 `(F)` 完全控制，切忌只给 `(R,W)` 否则 `os.replace` / 退出删除会触发 `WinError 5`），内部回环 Token 仅在 `/api/agent/mcp-call` 放行，客户端须校验纯回环 URL 并禁用系统代理与 3xx 重定向。
+   - MCP 写操作须带 `request_id` 持久化幂等；遇到超时/5xx 严禁静默降级重放本地 DB，仅只读工具或明确 `ConnectionRefusedError` 可安全降级。
+   - L3 提案箱须校验文件身份 + 字段级前后快照，回滚时绝不覆盖后续人工修改的无关字段或已修改字段。
 
 ---
 

@@ -1,4 +1,5 @@
 import type { SyncMode } from './components/MountSyncModeControl'
+import type { AgentSummary } from './components/agentTypes'
 
 export interface TagItem {
   id: number
@@ -124,6 +125,7 @@ export interface ActivityLog {
 }
 
 export interface OverviewData {
+  agent_summary?: AgentSummary
   stats: OverviewStats
   category_meta: Record<string, { label: string; description: string }>
   mounts: MountItem[]

@@ -91,8 +91,15 @@ if ($PrepareOnly) { return }
 Write-Host "  拾序 · Findex 正在启动: http://127.0.0.1:8765" -ForegroundColor Green
 Write-Host "  (零侵入只读索引 · 按 Ctrl+C 停止服务)" -ForegroundColor DarkGray
 Push-Location -LiteralPath $BackendDir
+$prevRuntimeUrl = $env:FINDEX_RUNTIME_URL
+$env:FINDEX_RUNTIME_URL = "http://127.0.0.1:8765"
 try {
     Invoke-Checked $PythonExe @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8765", "--no-proxy-headers")
 } finally {
+    if ($null -eq $prevRuntimeUrl) {
+        Remove-Item Env:FINDEX_RUNTIME_URL -ErrorAction SilentlyContinue
+    } else {
+        $env:FINDEX_RUNTIME_URL = $prevRuntimeUrl
+    }
     Pop-Location
 }

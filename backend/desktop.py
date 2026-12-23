@@ -14,7 +14,6 @@ from pathlib import Path
 import uvicorn
 
 from app.config import DATA_DIR, FRONTEND_DIST_DIR
-from app.main import create_app
 
 
 def _enable_dpi_awareness() -> None:
@@ -71,7 +70,16 @@ def _wait_ready(base_url: str, timeout: float = 15.0) -> bool:
 
 
 def main() -> int:
+    # Fast-path: run as standard stdio MCP server (`Findex.exe --mcp`) with zero GUI/stdout noise.
+    if "--mcp" in sys.argv[1:]:
+        mcp_argv = [arg for arg in sys.argv[1:] if arg != "--mcp"]
+        from app.mcp_server import main as mcp_main
+
+        return mcp_main(mcp_argv)
+
     _enable_dpi_awareness()
+
+    from app.main import create_app
 
     if not (FRONTEND_DIST_DIR / "index.html").is_file():
         _show_error(
@@ -86,7 +94,7 @@ def main() -> int:
     sock, port = _bind_loopback_socket(preferred_port)
     base_url = f"http://127.0.0.1:{port}"
 
-    app = create_app(enable_watcher=not smoke_mode)
+    app = create_app(enable_watcher=not smoke_mode, runtime_url=None if smoke_mode else base_url)
     config = uvicorn.Config(
         app,
         host="127.0.0.1",

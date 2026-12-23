@@ -200,3 +200,77 @@ class ScanResult(BaseModel):
     total_size: int
     duration_ms: int
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class BatchNotesRequest(BaseModel):
+    with_undo: bool = False
+    entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
+    note: str = Field(..., max_length=4000)
+    mode: Literal["replace", "append"] = "replace"
+
+
+class ProposalTagAction(BaseModel):
+    type: Literal["tag"]
+    entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
+    tag_names: list[str] = Field(..., min_length=1, max_length=50)
+    mode: Literal["add", "remove", "replace"] = "add"
+    reason: str = Field(default="", max_length=300)
+
+
+class ProposalNoteAction(BaseModel):
+    type: Literal["note"]
+    entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
+    note: str = Field(..., max_length=4000)
+    mode: Literal["replace", "append"] = "replace"
+    reason: str = Field(default="", max_length=300)
+
+
+class ProposalStarAction(BaseModel):
+    type: Literal["star"]
+    entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
+    starred: bool = True
+    reason: str = Field(default="", max_length=300)
+
+
+class ProposalCollectionAction(BaseModel):
+    type: Literal["collection"]
+    name: CollectionName
+    icon: str = Field(default="layers", max_length=32)
+    description: str = Field(default="", max_length=200)
+    rules: SmartCollectionRules = Field(...)
+    reason: str = Field(default="", max_length=300)
+
+
+class ProposalReviewDuplicatesAction(BaseModel):
+    type: Literal["review_duplicates"]
+    entry_ids: list[int] = Field(..., min_length=1, max_length=5000)
+    tag_name: str = Field(default="待复核副本", min_length=1, max_length=40)
+    reason: str = Field(default="", max_length=300)
+
+
+ProposalActionModel = Annotated[
+    ProposalTagAction
+    | ProposalNoteAction
+    | ProposalStarAction
+    | ProposalCollectionAction
+    | ProposalReviewDuplicatesAction,
+    Field(discriminator="type"),
+]
+
+
+class AgentProposalCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    summary: str = Field(default="", max_length=1000)
+    agent_name: str = Field(default="AI Agent", min_length=1, max_length=60)
+    actions: list[ProposalActionModel] = Field(..., min_length=1, max_length=64)
+
+
+class AgentProposalReject(BaseModel):
+    reason: str = Field(default="", max_length=300)
+
+
+class AgentMcpCallRequest(BaseModel):
+    tool_name: str = Field(..., min_length=1, max_length=80)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    agent_name: str = Field(default="MCP Agent", min_length=1, max_length=60)
+    request_id: str | None = Field(default=None, max_length=64)
