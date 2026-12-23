@@ -7,9 +7,11 @@ import time
 from dataclasses import dataclass
 from typing import Literal
 
+from .pinyin import build_search_pinyin
 
-BatchField = Literal["starred", "tags"]
-Value = int | dict[int, str]
+
+BatchField = Literal["starred", "tags", "note"]
+Value = int | str | dict[int, str]
 UNDO_SECONDS = 60
 
 
@@ -28,11 +30,17 @@ def snapshot(conn: sqlite3.Connection, ids: list[int], field: BatchField) -> dic
         chunk = ids[start : start + 500]
         slots = ",".join("?" for _ in chunk)
         rows = conn.execute(
-            f"SELECT id, file_key, size, mtime, quick_hash, starred FROM active_entries WHERE id IN ({slots})",
+            f"SELECT id, file_key, size, mtime, quick_hash, starred, note FROM active_entries WHERE id IN ({slots})",
             chunk,
         )
-        for eid, key, size, mtime, fingerprint, star in rows:
-            values[eid] = State((key, size, mtime, fingerprint), star if field == "starred" else {})
+        for eid, key, size, mtime, fingerprint, star, note in rows:
+            if field == "starred":
+                val: Value = star
+            elif field == "note":
+                val = note or ""
+            else:
+                val = {}
+            values[eid] = State((key, size, mtime, fingerprint), val)
         if field == "tags":
             for eid, tid, source in conn.execute(
                 f"SELECT entry_id, tag_id, source FROM entry_tags WHERE entry_id IN ({slots})", chunk
@@ -65,9 +73,20 @@ class BatchUndo:
             # Another tab or a scan may have updated this entry since the batch.
             if current.get(eid) != expected:
                 continue
-            if isinstance(old, int):
+            if self.field == "starred" and isinstance(old, int):
                 conn.execute("UPDATE entries SET starred = ? WHERE id = ?", (old, eid))
-            else:
+            elif self.field == "note" and isinstance(old, str):
+                row = conn.execute(
+                    "SELECT name, rel_path FROM active_entries WHERE id = ?", (eid,)
+                ).fetchone()
+                if not row:
+                    continue
+                py_full, py_abbr = build_search_pinyin(row[0], row[1], old)
+                conn.execute(
+                    "UPDATE entries SET note = ?, pinyin_full = ?, pinyin_abbr = ? WHERE id = ?",
+                    (old, py_full, py_abbr, eid),
+                )
+            elif isinstance(old, dict):
                 if not old.keys() <= known_tags:
                     continue
                 conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", (eid,))
@@ -75,5 +94,7 @@ class BatchUndo:
                     "INSERT INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, ?)",
                     ((eid, tid, source) for tid, source in old.items()),
                 )
+            else:
+                continue
             restored += 1
         return restored

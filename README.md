@@ -2,9 +2,9 @@
 
 # 拾序 · Findex
 
-**零侵入本地文件智能索引与虚拟分类中心**
+**零侵入本地文件智能索引中心 · AI Agent 的本地文件安全操作台（MCP）**
 
-*把资料留在原来的文件夹里，用搜索、高级筛选、标签和智能合集找到它们。索引不会移动或重命名原文件。*
+*把资料留在原来的文件夹里，用搜索、标签、智能合集或任意 AI Agent（MCP）安全整理它们。索引与 Agent 均不会移动、重命名或删除原文件。*
 
 <p>
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a>
@@ -12,6 +12,7 @@
 
 <p>
   <a href="https://github.com/Daizhdd/findex/releases/latest"><strong>下载 Windows 便携版 (Findex.exe)</strong></a>
+  · <a href="#ai-agent-零侵入操作台mcp">MCP 操作台</a>
   · <a href="#核心特性">核心特性</a>
   · <a href="#快速开始">快速开始</a>
   · <a href="#常用快捷键">快捷键</a>
@@ -26,10 +27,11 @@
   <a href="https://github.com/Daizhdd/findex/actions/workflows/checks.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/Daizhdd/findex/checks.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
   </a>
+  <img src="https://img.shields.io/badge/MCP-19%20Tools%20%28stdio%29-7C3AED?style=flat-square" alt="MCP 19 Tools" />
   <img src="https://img.shields.io/badge/Python-3.11+-2B6294?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/FastAPI-Backend-2D7554?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-C5522D?style=flat-square&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/SQLite-Local%20Index-5A564D?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" />
+  <img src="https://img.shields.io/badge/SQLite-FTS5%20Index-5A564D?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite FTS5" />
   <img src="https://img.shields.io/badge/License-MIT-B27816?style=flat-square" alt="MIT License" />
 </p>
 
@@ -61,6 +63,31 @@
 | **实时同步** | 文件变动后需手动重跑 | **内置 Watchdog 监听，本机增删改自动同步** |
 | **资源管理器浏览** | 强行改写原目录结构 | **先预览再导出 `.lnk` 快捷方式 / 硬链接镜像目录** |
 | **运行形态** | 依赖复杂环境或常驻重型客户端 | **支持单文件便携 Windows EXE（WebView2 原生窗口）与本地 Web 双模式** |
+| **AI Agent 协作** | 直接开终端扫盘烧 Token 且有误删风险 | **内置标准 MCP Server（`Findex.exe --mcp`），19 个分级安全工具 + 桌面实时联动 + 人类审批提案箱** |
+
+---
+
+## AI Agent 零侵入操作台（MCP）
+
+`v1.0.0` 内置零依赖标准 **MCP（Model Context Protocol）JSON-RPC 2.0 over stdio** 服务端，单个便携 **`Findex.exe`** 同时兼任桌面工作台与 MCP Server（`Findex.exe --mcp` / `python -m app.mcp_server`），可无缝接入 **Claude Code / Cursor / T3 Code / Antigravity / Codex** 等任意支持 MCP 的客户端：
+
+- **三级安全权限模型（绝不越权删改原文件）**：
+  - **L1 只读感知（10 工具）**：毫秒 FTS5 检索、Office（`.docx/.xlsx/.pptx`）/ ZIP / 代码 / 折叠工程 `README` 只读摘录（自动截断省 90% Token、严格阻断符号链接越界与禁用目录）、SHA-256 精确查重与体检总览。
+  - **L2 零侵入整理（7 工具）**：批量打标、批量写入一句话摘要备注（同步刷新中文拼音与 FTS5）、批量星标、创建/更新智能合集、无损镜像只读预览，每步写入自动记录审计日志并支持 **60 秒 `Ctrl + Z` / `findex_undo_last_batch` 一键撤销**。
+  - **L3 人类审批提案箱（2 工具）**：Agent 可将成套归类、建合集与重复副本待复核方案通过 `findex_submit_organization_plan` 推送到桌面界面，用户点「一键采纳」或「驳回」；已采纳提案支持**文件身份校验 + 字段级冲突保护回滚**（绝不覆盖后续人工修改的无关字段或已修改字段）。
+- **桌面端实时 SSE 联动**：桌面窗口运行中时，MCP 通过受本机权限保护的回环 Token 代理连接桌面服务（禁系统代理、禁 3xx 重定向、写操作 `request_id` 持久化幂等防重放），你在桌面窗口可**实时看到 Agent 打标、写摘要、建合集与弹出提案红点角标**；桌面关闭时无缝降级直连便携 `data/findex.db`。
+- **开箱一键复制配置**：点击界面顶栏 **「Agent / MCP」** 即可直接复制 Cursor / Antigravity / Claude Code CLI / T3 Code 配置片段；附带 `scripts/create_mcp_benchmark_vault.py` 可生成 200 文件隔离测试靶场用于演示与多模型性价比横评。
+
+```json
+{
+  "mcpServers": {
+    "findex": {
+      "command": "D:\\path\\to\\Findex.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
 
 ---
 
@@ -163,7 +190,7 @@ cd frontend
 npm ci
 npm run dev
 
-# 3. 运行全量后端测试（225 项测试）
+# 3. 运行全量后端测试（238 项测试）
 cd backend
 pytest -v
 ```
@@ -197,10 +224,11 @@ pytest -v
 flowchart LR
     FS["本地文件系统（只读 / 零改动）"] --> Scan["Scanner 扫描器 + 工程折叠"]
     FS --> Watch["Watchdog 实时变动监听"]
-    Scan --> DB["SQLite 本地索引库"]
+    Scan --> DB["SQLite FTS5 本地索引库"]
     Watch --> DB
-    DB --> API["FastAPI 本地服务（同源隔离）"]
-    API --> UI["React 19 + Tailwind CSS 控制台"]
+    DB --> API["FastAPI 本地服务（同源隔离 + SSE）"]
+    MCP["AI Agent / MCP 客户端（Findex.exe --mcp）"] -->|回环 Token 代理 / 离线直连| API
+    API --> UI["React 19 + Tailwind CSS 控制台 & Agent 提案箱"]
     API --> Desktop["Windows 独立桌面端（WebView2 便携 EXE）"]
     API --> Preview["只读快览引擎（Office / ZIP / 媒体 / HTML）"]
     API --> Action["安全本地动作（打开 / 定位 / 无损镜像导出）"]
@@ -233,15 +261,22 @@ findex/
 │   │   ├── office_preview.py   # Office（docx/xlsx/pptx）只读安全文本提取
 │   │   ├── excel_formats.py    # Excel 日期/百分比/金额易读格式化转换
 │   │   ├── zip_preview.py      # ZIP 中央目录只读解析与 GBK 兼容
-│   │   ├── batch_undo.py       # 批量收藏/打标 60 秒撤销与冲突保护
+│   │   ├── batch_undo.py       # 批量收藏/打标/备注 60 秒撤销与冲突保护
+│   │   ├── agent_service.py    # 19 个 L1/L2/L3 MCP 工具与安全只读内容摘录
+│   │   ├── mcp_server.py       # 零依赖标准 JSON-RPC 2.0 over stdio MCP 服务
+│   │   ├── runtime_state.py    # 回环 Token 运行发现、ACL 保护与 SSE 事件总线
 │   │   ├── watcher.py          # 实时监听 / 定时增量 / 仅手动三模式同步调度器
 │   │   └── actions.py          # 默认打开、资源管理器定位、目录浏览与镜像导出
-│   └── tests/                  # 13 个测试模块、225 项全链路自动化测试
+│   └── tests/                  # 14 个测试模块、238 项全链路自动化测试
 ├── frontend/
 │   └── src/
-│       ├── App.tsx             # 工作台主控、后台任务轮询、批量撤销与全局快捷键
-│       └── components/         # Sidebar / TopBar / DiscoveryModal / ScanJobBanner / MountSyncModeControl / CollectionModal / OfficePreview / ZipPreview / HealthView 等
+│       ├── App.tsx             # 工作台主控、SSE 实时联动、批量撤销与全局快捷键
+│       ├── hooks/              # useAgentEvents（SSE 防抖/乱序过滤）与 useMultiSelect
+│       └── components/         # AgentWorkbenchModal / AgentProposalCard / DiscoveryModal / ScanJobBanner / CollectionModal / OfficePreview / ZipPreview / HealthView 等
+├── scripts/
+│   └── create_mcp_benchmark_vault.py  # 200 文件杂乱靶场生成器（演示与多模型横评）
 └── docs/
+    ├── MCP_ARCHITECTURE.md     # MCP Agent 操作台架构与接口契约
     ├── local-access.md         # 本机启动与同源访问说明
     ├── AI_ARCHITECTURE.md      # 可插拔 AI 扩展架构蓝图
     └── screenshots/            # 文档展示截图
@@ -263,8 +298,9 @@ findex/
 - [x] Windows 单文件独立便携桌面版打包（Edge WebView2 原生窗口）
 - [x] 一键收纳本机资料向导 + 系统目录降噪黑名单 + 后台异步扫描实时进度条与取消
 - [x] SQLite FTS5 Trigram 全文检索加速 + 挂载目录实时/定时/手动三模式同步开关
-- [ ] 系统托盘常驻与开机自启
-- [ ] 可插拔 AI 智能摘要与自动打标（支持本地 Ollama / OpenAI 兼容接口，见[架构设计蓝图](./docs/AI_ARCHITECTURE.md)）
+- [x] **Findex MCP Agent 零侵入操作台（v1.0.0）**：19 个 L1/L2/L3 安全工具、`Findex.exe --mcp` 零依赖直连、桌面 SSE 实时联动、L3 提案审批箱与字段级冲突保护回滚
+- [ ] 系统托盘常驻、单例防多开与可选开机自启
+- [ ] 内置可插拔 AI 智能摘要与自动打标（支持本地 Ollama / OpenAI 兼容接口，见[架构设计蓝图](./docs/AI_ARCHITECTURE.md)）
 
 ---
 

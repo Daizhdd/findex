@@ -137,12 +137,19 @@ def _file_key(st: os.stat_result) -> str:
 
 def is_index_artifact(path: Path, db_path: Path) -> bool:
     # A user may mount a parent of Findex itself. Never index/watch our own
-    # SQLite writes, sidecar files or thumbnail cache.
-    return path.is_relative_to(THUMB_DIR) or (
-        path.parent == db_path.parent and path.name in {
-            db_path.name, db_path.name + "-wal", db_path.name + "-shm", db_path.name + "-journal",
-        }
-    )
+    # SQLite writes, sidecar files, local runtime token files, or thumbnail cache.
+    if path.is_relative_to(THUMB_DIR):
+        return True
+    if path.parent == db_path.parent:
+        if path.name in {
+            db_path.name,
+            db_path.name + "-wal",
+            db_path.name + "-shm",
+            db_path.name + "-journal",
+            "runtime.json",
+        } or path.name.startswith("runtime.json."):
+            return True
+    return False
 
 
 def _summarize_project_dir(

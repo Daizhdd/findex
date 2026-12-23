@@ -105,6 +105,43 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    agent_name TEXT NOT NULL DEFAULT 'AI Agent',
+    status TEXT NOT NULL DEFAULT 'pending',
+    actions_json TEXT NOT NULL DEFAULT '[]',
+    applied_result_json TEXT NOT NULL DEFAULT '{}',
+    created_at REAL NOT NULL,
+    decided_at REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_proposals_status ON agent_proposals(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_name TEXT NOT NULL DEFAULT 'MCP Agent',
+    tool_name TEXT NOT NULL,
+    level TEXT NOT NULL DEFAULT 'L1',
+    summary TEXT NOT NULL,
+    affected_count INTEGER NOT NULL DEFAULT 0,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    undo_token TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_audit_created ON agent_audit_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_idempotency (
+    request_id TEXT PRIMARY KEY,
+    tool_name TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_idem_created ON agent_idempotency(created_at DESC);
 """
 
 
@@ -252,6 +289,13 @@ class Database:
                     ],
                 )
             self._init_fts5(conn)
+            # Clean any previously indexed local runtime token files (defense-in-depth for H2).
+            runtime_exact = str((self.db_path.parent / "runtime.json").resolve())
+            runtime_prefix = runtime_exact + "."
+            conn.execute(
+                "DELETE FROM entries WHERE path = ? OR path LIKE ? ESCAPE '!'",
+                (runtime_exact, runtime_prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"),
+            )
             # Seed default smart collections if empty
             row = conn.execute("SELECT COUNT(*) AS cnt FROM smart_collections").fetchone()
             if row and row["cnt"] == 0:
@@ -639,6 +683,13 @@ class Database:
                     undo_seconds=UNDO_SECONDS,
                 )
 
+    def active_undo_token(self) -> str | None:
+        with self._lock:
+            undo = self._batch_undo
+            if undo and time.monotonic() >= undo.expires:
+                self._batch_undo = undo = None
+            return undo.token if undo else None
+
     def undo_batch(self, token: str) -> tuple[int, int]:
         with self._lock:
             undo = self._batch_undo
@@ -665,7 +716,12 @@ class Database:
                 chunk = unique_ids[i : i + 500]
                 ph = ",".join("?" for _ in chunk)
                 cur = conn.execute(
-                    f"UPDATE entries SET starred = ? WHERE id IN ({ph}) AND missing_since IS NULL",
+                    f"""
+                    UPDATE entries SET starred = ?
+                    WHERE id IN ({ph})
+                      AND missing_since IS NULL
+                      AND mount_id IN (SELECT id FROM mounts WHERE enabled = 1)
+                    """,
                     [int(starred), *chunk],
                 )
                 updated += cur.rowcount
@@ -690,7 +746,12 @@ class Database:
                 chunk = unique_eids[i : i + 500]
                 ph = ",".join("?" for _ in chunk)
                 rows = conn.execute(
-                    f"SELECT id FROM active_entries WHERE id IN ({ph})", chunk
+                    f"""
+                    SELECT e.id FROM active_entries e
+                    JOIN mounts m ON m.id = e.mount_id
+                    WHERE m.enabled = 1 AND e.id IN ({ph})
+                    """,
+                    chunk,
                 ).fetchall()
                 valid_eids.extend(int(r["id"]) for r in rows)
             if not valid_eids:
@@ -746,14 +807,67 @@ class Database:
         self.log_activity("batch_tags", f"{mode_label}：影响 {len(valid_eids)} 项条目")
         return len(valid_eids)
 
-    def get_entry(self, entry_id: int) -> dict[str, Any] | None:
+    def batch_update_notes(
+        self,
+        entry_ids: list[int],
+        note: str,
+        mode: str = "replace",
+        *,
+        receipt: dict[str, Any] | None = None,
+    ) -> int:
+        unique_eids = list(dict.fromkeys(int(i) for i in entry_ids))
+        if not unique_eids:
+            return 0
+        if mode not in ("replace", "append"):
+            raise ValueError(f"Unsupported batch note mode: {mode}")
+
+        updated = 0
+        clean_note = note.strip()
+        with self._batch_write(unique_eids, "note", receipt) as conn:
+            for i in range(0, len(unique_eids), 500):
+                chunk = unique_eids[i : i + 500]
+                ph = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"""
+                    SELECT e.id, e.name, e.rel_path, e.note FROM active_entries e
+                    JOIN mounts m ON m.id = e.mount_id
+                    WHERE m.enabled = 1 AND e.id IN ({ph})
+                    """,
+                    chunk,
+                ).fetchall()
+                updates: list[tuple[str, str, str, int]] = []
+                for r in rows:
+                    existing = (r["note"] or "").strip()
+                    if mode == "append" and existing:
+                        if clean_note and clean_note in existing:
+                            new_note = existing
+                        elif clean_note:
+                            new_note = f"{existing}\n{clean_note}"
+                        else:
+                            new_note = existing
+                    else:
+                        new_note = clean_note
+                    py_full, py_abbr = build_search_pinyin(r["name"], r["rel_path"], new_note)
+                    updates.append((new_note, py_full, py_abbr, int(r["id"])))
+                if updates:
+                    conn.executemany(
+                        "UPDATE entries SET note = ?, pinyin_full = ?, pinyin_abbr = ? WHERE id = ?",
+                        updates,
+                    )
+                    updated += len(updates)
+        mode_label = "批量写入备注" if mode == "replace" else "批量追加备注"
+        self.log_activity("batch_notes", f"{mode_label}：影响 {updated} 项条目")
+        return updated
+
+    def get_entry(self, entry_id: int, *, enabled_only: bool = False) -> dict[str, Any] | None:
+        enabled_clause = "AND m.enabled = 1" if enabled_only else ""
         with self.connect() as conn:
             row = conn.execute(
-                """
+                f"""
                 SELECT e.*, m.name AS mount_name, m.path AS mount_path
                 FROM active_entries e
                 JOIN mounts m ON m.id = e.mount_id
-                WHERE e.id = ?
+                WHERE e.id = ? {enabled_clause}
                 """,
                 (entry_id,),
             ).fetchone()
@@ -1336,3 +1450,735 @@ class Database:
                 (limit,),
             ).fetchall()
             return self._attach_tags(conn, [dict(r) for r in rows])
+
+    # ---------- Agent Audit Logs ----------
+    def record_agent_audit(
+        self,
+        *,
+        tool_name: str,
+        level: str,
+        summary: str,
+        affected_count: int = 0,
+        detail: dict[str, Any] | None = None,
+        undo_token: str = "",
+        agent_name: str = "MCP Agent",
+    ) -> dict[str, Any]:
+        now = time.time()
+        detail_payload = detail or {}
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO agent_audit_logs
+                    (agent_name, tool_name, level, summary, affected_count, detail_json, undo_token, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    agent_name.strip() or "MCP Agent",
+                    tool_name.strip(),
+                    level,
+                    summary.strip(),
+                    int(affected_count),
+                    json.dumps(detail_payload, ensure_ascii=False),
+                    undo_token or "",
+                    now,
+                ),
+            )
+            log_id = int(cur.lastrowid or 0)
+            conn.execute(
+                """
+                DELETE FROM agent_audit_logs
+                WHERE id NOT IN (
+                    SELECT id FROM agent_audit_logs ORDER BY id DESC LIMIT 500
+                )
+                """
+            )
+        return {
+            "id": log_id,
+            "agent_name": agent_name.strip() or "MCP Agent",
+            "tool_name": tool_name.strip(),
+            "level": level,
+            "summary": summary.strip(),
+            "affected_count": int(affected_count),
+            "detail": detail_payload,
+            "undo_token": undo_token or "",
+            "created_at": now,
+        }
+
+    def list_agent_audit_logs(self, limit: int = 50) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 200))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM agent_audit_logs ORDER BY id DESC LIMIT ?",
+                (safe_limit,),
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            raw_detail = d.pop("detail_json", "{}")
+            try:
+                d["detail"] = json.loads(raw_detail) if raw_detail else {}
+            except json.JSONDecodeError:
+                d["detail"] = {}
+            result.append(d)
+        return result
+
+    def count_agent_audit_logs(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM agent_audit_logs").fetchone()
+            return int(row[0]) if row else 0
+
+    # ---------- Agent L3 Proposals ----------
+    @staticmethod
+    def _serialize_proposal(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        try:
+            actions = json.loads(d.pop("actions_json", "[]") or "[]")
+        except json.JSONDecodeError:
+            actions = []
+        try:
+            applied_raw = json.loads(d.pop("applied_result_json", "{}") or "{}")
+        except json.JSONDecodeError:
+            applied_raw = {}
+        public_applied = {k: v for k, v in applied_raw.items() if not k.startswith("_")}
+        d["actions"] = actions
+        d["applied_result"] = public_applied
+        return d
+
+    # ---------- Agent Idempotency ----------
+    def get_idempotent_result(self, request_id: str, tool_name: str) -> dict[str, Any] | None:
+        clean = request_id.strip()
+        if not clean:
+            return None
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT tool_name, response_json FROM agent_idempotency WHERE request_id = ?",
+                (clean,),
+            ).fetchone()
+        if not row or row["tool_name"] != tool_name:
+            return None
+        try:
+            return json.loads(row["response_json"])
+        except json.JSONDecodeError:
+            return None
+
+    def save_idempotent_result(self, request_id: str, tool_name: str, result: dict[str, Any]) -> None:
+        clean = request_id.strip()
+        if not clean:
+            return
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO agent_idempotency (request_id, tool_name, response_json, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (clean, tool_name, json.dumps(result, ensure_ascii=False), time.time()),
+            )
+            conn.execute(
+                """
+                DELETE FROM agent_idempotency
+                WHERE request_id NOT IN (
+                    SELECT request_id FROM agent_idempotency ORDER BY created_at DESC LIMIT 1000
+                )
+                """
+            )
+
+    @staticmethod
+    def _entry_identity(row: sqlite3.Row) -> list[Any]:
+        return [
+            str(row["file_key"] or ""),
+            int(row["size"] or 0),
+            float(row["mtime"] or 0.0),
+            str(row["quick_hash"] or ""),
+        ]
+
+    @staticmethod
+    def _normalize_tag_pairs(pairs: list[list[Any]]) -> list[list[Any]]:
+        return sorted([[int(tid), str(src)] for tid, src in pairs], key=lambda x: (x[0], x[1]))
+
+    def create_agent_proposal(
+        self,
+        *,
+        title: str,
+        summary: str = "",
+        agent_name: str = "AI Agent",
+        actions: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        now = time.time()
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("提案标题不能为空")
+        if not actions:
+            raise ValueError("提案至少需要包含一条零侵入整理动作")
+
+        referenced_eids: set[int] = set()
+        for act in actions:
+            for eid in act.get("entry_ids") or []:
+                referenced_eids.add(int(eid))
+
+        with self.connect() as conn:
+            expected_identities: dict[str, list[Any]] = {}
+            if referenced_eids:
+                eid_list = sorted(referenced_eids)
+                for i in range(0, len(eid_list), 500):
+                    chunk = eid_list[i : i + 500]
+                    ph = ",".join("?" for _ in chunk)
+                    erows = conn.execute(
+                        f"""
+                        SELECT e.id, e.file_key, e.size, e.mtime, e.quick_hash
+                        FROM active_entries e
+                        JOIN mounts m ON m.id = e.mount_id
+                        WHERE m.enabled = 1 AND e.id IN ({ph})
+                        """,
+                        chunk,
+                    ).fetchall()
+                    for er in erows:
+                        expected_identities[str(er["id"])] = self._entry_identity(er)
+
+            initial_meta = {"_expected_identities": expected_identities} if expected_identities else {}
+            cur = conn.execute(
+                """
+                INSERT INTO agent_proposals
+                    (title, summary, agent_name, status, actions_json, applied_result_json, created_at)
+                VALUES (?, ?, ?, 'pending', ?, ?, ?)
+                """,
+                (
+                    clean_title,
+                    summary.strip(),
+                    agent_name.strip() or "AI Agent",
+                    json.dumps(actions, ensure_ascii=False),
+                    json.dumps(initial_meta, ensure_ascii=False),
+                    now,
+                ),
+            )
+            pid = int(cur.lastrowid or 0)
+            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (pid,)).fetchone()
+        assert row is not None
+        self.log_activity("agent_proposal_created", f"收到 Agent 整理提案「{clean_title}」")
+        return self._serialize_proposal(row)
+
+    def get_agent_proposal(self, proposal_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+        return self._serialize_proposal(row) if row else None
+
+    def list_agent_proposals(self, status: str = "all", limit: int = 50) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 200))
+        with self.connect() as conn:
+            if status in ("pending", "applied", "rejected", "reverted"):
+                rows = conn.execute(
+                    "SELECT * FROM agent_proposals WHERE status = ? ORDER BY id DESC LIMIT ?",
+                    (status, safe_limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM agent_proposals ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT ?",
+                    (safe_limit,),
+                ).fetchall()
+        return [self._serialize_proposal(r) for r in rows]
+
+    def count_pending_proposals(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM agent_proposals WHERE status = 'pending'"
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+    def reject_agent_proposal(self, proposal_id: int, reason: str = "") -> dict[str, Any] | None:
+        now = time.time()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+            if not row:
+                return None
+            if row["status"] != "pending":
+                raise ValueError(f"仅待审批提案可驳回（当前状态：{row['status']}）")
+            result_payload = {"rejected_reason": reason.strip()} if reason.strip() else {}
+            conn.execute(
+                """
+                UPDATE agent_proposals
+                SET status = 'rejected', applied_result_json = ?, decided_at = ?
+                WHERE id = ?
+                """,
+                (json.dumps(result_payload, ensure_ascii=False), now, proposal_id),
+            )
+            updated = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+        assert updated is not None
+        self.log_activity("agent_proposal_rejected", f"驳回 Agent 提案「{updated['title']}」")
+        return self._serialize_proposal(updated)
+
+    def apply_agent_proposal(self, proposal_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Atomically apply zero-intrusion actions with file-identity guard and per-field revert snapshot."""
+        now = time.time()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+            if not row:
+                raise LookupError("提案不存在")
+            if row["status"] != "pending":
+                raise ValueError(f"仅待审批提案可执行（当前状态：{row['status']}）")
+            actions = json.loads(row["actions_json"] or "[]")
+            initial_stored = json.loads(row["applied_result_json"] or "{}")
+            expected_identities: dict[str, list[Any]] = initial_stored.get("_expected_identities") or {}
+
+            referenced_eids: set[int] = set()
+            for act in actions:
+                for eid in act.get("entry_ids") or []:
+                    referenced_eids.add(int(eid))
+
+            def _capture_entries(target_ids: list[int]) -> dict[str, dict[str, Any]]:
+                out: dict[str, dict[str, Any]] = {}
+                for i in range(0, len(target_ids), 500):
+                    chunk = target_ids[i : i + 500]
+                    ph = ",".join("?" for _ in chunk)
+                    erows = conn.execute(
+                        f"""
+                        SELECT e.id, e.file_key, e.size, e.mtime, e.quick_hash, e.starred, e.note
+                        FROM active_entries e
+                        JOIN mounts m ON m.id = e.mount_id
+                        WHERE m.enabled = 1 AND e.id IN ({ph})
+                        """,
+                        chunk,
+                    ).fetchall()
+                    for er in erows:
+                        out[str(er["id"])] = {
+                            "identity": self._entry_identity(er),
+                            "starred": int(er["starred"]),
+                            "note": er["note"] or "",
+                            "tags": [],
+                        }
+                    trows = conn.execute(
+                        f"SELECT entry_id, tag_id, source FROM entry_tags WHERE entry_id IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for tr in trows:
+                        snap = out.get(str(tr["entry_id"]))
+                        if snap is not None:
+                            snap["tags"].append([int(tr["tag_id"]), str(tr["source"])])
+                for snap in out.values():
+                    snap["tags"] = self._normalize_tag_pairs(snap["tags"])
+                return out
+
+            before_all = _capture_entries(sorted(referenced_eids)) if referenced_eids else {}
+            # Filter out entries whose underlying file changed since proposal submission (H3) or disabled mount (M1).
+            valid_snapshots: dict[str, dict[str, Any]] = {}
+            skipped_entries = 0
+            for eid in referenced_eids:
+                key = str(eid)
+                cur = before_all.get(key)
+                if cur is None:
+                    skipped_entries += 1
+                    continue
+                exp_id = expected_identities.get(key)
+                if exp_id is not None and cur["identity"] != exp_id:
+                    skipped_entries += 1
+                    continue
+                valid_snapshots[key] = cur
+
+            created_tags: list[str] = []
+            created_tag_ids: list[int] = []
+            created_collections: list[str] = []
+            created_collection_ids: list[int] = []
+            previous_collections_by_id: dict[int, dict[str, Any]] = {}
+            touched_fields_by_eid: dict[int, set[str]] = {}
+            affected_entry_ids: set[int] = set()
+            applied_actions = 0
+
+            def _ensure_tag(tag_name: str, color: str = "#C85A32", create: bool = True) -> int | None:
+                clean = tag_name.strip()
+                existing_tag = conn.execute(
+                    "SELECT id FROM tags WHERE name = ?", (clean,)
+                ).fetchone()
+                if existing_tag:
+                    return int(existing_tag["id"])
+                if not create:
+                    return None
+                cur = conn.execute(
+                    "INSERT INTO tags (name, color, created_at) VALUES (?, ?, ?)",
+                    (clean, color, now),
+                )
+                tid = int(cur.lastrowid or 0)
+                created_tags.append(clean)
+                created_tag_ids.append(tid)
+                return tid
+
+            for act in actions:
+                act_type = act.get("type")
+                if act_type == "tag":
+                    eids = [int(x) for x in (act.get("entry_ids") or []) if str(int(x)) in valid_snapshots]
+                    tag_names = [str(n).strip() for n in (act.get("tag_names") or []) if str(n).strip()]
+                    mode = act.get("mode") or "add"
+                    if not eids or not tag_names:
+                        continue
+                    create_missing = mode != "remove"
+                    tids = [
+                        tid
+                        for n in tag_names
+                        if (tid := _ensure_tag(n, create=create_missing)) is not None
+                    ]
+                    if not tids:
+                        continue
+                    if mode == "replace":
+                        t_ph = ",".join("?" for _ in tids)
+                        for i in range(0, len(eids), 400):
+                            chunk = eids[i : i + 400]
+                            e_ph = ",".join("?" for _ in chunk)
+                            conn.execute(
+                                f"DELETE FROM entry_tags WHERE entry_id IN ({e_ph}) AND tag_id NOT IN ({t_ph})",
+                                [*chunk, *tids],
+                            )
+                        conn.executemany(
+                            "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'agent')",
+                            ((eid, tid) for eid in eids for tid in tids),
+                        )
+                    elif mode == "remove":
+                        conn.executemany(
+                            "DELETE FROM entry_tags WHERE entry_id = ? AND tag_id = ?",
+                            ((eid, tid) for eid in eids for tid in tids),
+                        )
+                    else:
+                        conn.executemany(
+                            "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'agent')",
+                            ((eid, tid) for eid in eids for tid in tids),
+                        )
+                    for eid in eids:
+                        touched_fields_by_eid.setdefault(eid, set()).add("tags")
+                    affected_entry_ids.update(eids)
+                    applied_actions += 1
+
+                elif act_type == "review_duplicates":
+                    eids = [int(x) for x in (act.get("entry_ids") or []) if str(int(x)) in valid_snapshots]
+                    tag_name = str(act.get("tag_name") or "待复核副本").strip() or "待复核副本"
+                    if not eids:
+                        continue
+                    tid = _ensure_tag(tag_name, color="#D97706", create=True)
+                    assert tid is not None
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, 'agent')",
+                        ((eid, tid) for eid in eids),
+                    )
+                    for eid in eids:
+                        touched_fields_by_eid.setdefault(eid, set()).add("tags")
+                    affected_entry_ids.update(eids)
+                    applied_actions += 1
+
+                elif act_type == "note":
+                    eids = [int(x) for x in (act.get("entry_ids") or []) if str(int(x)) in valid_snapshots]
+                    note_text = str(act.get("note") or "").strip()
+                    mode = act.get("mode") or "replace"
+                    if not eids:
+                        continue
+                    for i in range(0, len(eids), 500):
+                        chunk = eids[i : i + 500]
+                        ph = ",".join("?" for _ in chunk)
+                        erows = conn.execute(
+                            f"SELECT id, name, rel_path, note FROM active_entries WHERE id IN ({ph})",
+                            chunk,
+                        ).fetchall()
+                        updates = []
+                        for er in erows:
+                            existing = (er["note"] or "").strip()
+                            if mode == "append" and existing:
+                                new_note = existing if (note_text and note_text in existing) else (
+                                    f"{existing}\n{note_text}" if note_text else existing
+                                )
+                            else:
+                                new_note = note_text
+                            py_full, py_abbr = build_search_pinyin(er["name"], er["rel_path"], new_note)
+                            updates.append((new_note, py_full, py_abbr, int(er["id"])))
+                        if updates:
+                            conn.executemany(
+                                "UPDATE entries SET note = ?, pinyin_full = ?, pinyin_abbr = ? WHERE id = ?",
+                                updates,
+                            )
+                    for eid in eids:
+                        touched_fields_by_eid.setdefault(eid, set()).add("note")
+                    affected_entry_ids.update(eids)
+                    applied_actions += 1
+
+                elif act_type == "star":
+                    eids = [int(x) for x in (act.get("entry_ids") or []) if str(int(x)) in valid_snapshots]
+                    starred = int(bool(act.get("starred", True)))
+                    if not eids:
+                        continue
+                    for i in range(0, len(eids), 500):
+                        chunk = eids[i : i + 500]
+                        ph = ",".join("?" for _ in chunk)
+                        conn.execute(
+                            f"""
+                            UPDATE entries SET starred = ?
+                            WHERE id IN ({ph})
+                              AND missing_since IS NULL
+                              AND mount_id IN (SELECT id FROM mounts WHERE enabled = 1)
+                            """,
+                            [starred, *chunk],
+                        )
+                    for eid in eids:
+                        touched_fields_by_eid.setdefault(eid, set()).add("starred")
+                    affected_entry_ids.update(eids)
+                    applied_actions += 1
+
+                elif act_type == "collection":
+                    cname = str(act.get("name") or "").strip()
+                    if not cname:
+                        continue
+                    icon = str(act.get("icon") or "layers")
+                    description = str(act.get("description") or "").strip()
+                    rules_json = json.dumps(act.get("rules") or {}, ensure_ascii=False)
+                    existing_col = conn.execute(
+                        "SELECT id, name, icon, description, rules_json FROM smart_collections WHERE name = ?",
+                        (cname,),
+                    ).fetchone()
+                    if existing_col:
+                        cid = int(existing_col["id"])
+                        # Keep ONLY the first pre-proposal snapshot for this collection (M2).
+                        if cid not in created_collection_ids and cid not in previous_collections_by_id:
+                            previous_collections_by_id[cid] = dict(existing_col)
+                        conn.execute(
+                            "UPDATE smart_collections SET icon = ?, description = ?, rules_json = ? WHERE id = ?",
+                            (icon, description, rules_json, cid),
+                        )
+                    else:
+                        cur = conn.execute(
+                            """
+                            INSERT INTO smart_collections (name, icon, description, rules_json, created_at)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (cname, icon, description, rules_json, now),
+                        )
+                        created_collection_ids.append(int(cur.lastrowid or 0))
+                        created_collections.append(cname)
+                    applied_actions += 1
+
+            # Capture exact after-state for field-level conflict-safe revert (H3).
+            after_affected = _capture_entries(sorted(affected_entry_ids)) if affected_entry_ids else {}
+            revert_entries: dict[str, dict[str, Any]] = {}
+            for eid in affected_entry_ids:
+                key = str(eid)
+                before_state = valid_snapshots.get(key)
+                after_state = after_affected.get(key)
+                if not before_state or not after_state:
+                    continue
+                field_diffs: dict[str, dict[str, Any]] = {}
+                for field in sorted(touched_fields_by_eid.get(eid, set())):
+                    if before_state[field] != after_state[field]:
+                        field_diffs[field] = {
+                            "before": before_state[field],
+                            "after": after_state[field],
+                        }
+                if field_diffs:
+                    revert_entries[key] = {
+                        "identity": after_state["identity"],
+                        "fields": field_diffs,
+                    }
+
+            created_collections_snap: list[dict[str, Any]] = []
+            for cid in created_collection_ids:
+                crow = conn.execute(
+                    "SELECT id, name, icon, description, rules_json FROM smart_collections WHERE id = ?",
+                    (cid,),
+                ).fetchone()
+                if crow:
+                    created_collections_snap.append(dict(crow))
+
+            updated_collections_snap: list[dict[str, Any]] = []
+            for cid, prev_col in previous_collections_by_id.items():
+                crow = conn.execute(
+                    "SELECT id, name, icon, description, rules_json FROM smart_collections WHERE id = ?",
+                    (cid,),
+                ).fetchone()
+                updated_collections_snap.append(
+                    {
+                        "id": cid,
+                        "before": prev_col,
+                        "after": dict(crow) if crow else None,
+                    }
+                )
+
+            public_result = {
+                "applied_actions": applied_actions,
+                "affected_entries": len(affected_entry_ids),
+                "skipped_entries": skipped_entries,
+                "created_collections": created_collections,
+                "created_tags": created_tags,
+            }
+            stored_result = {
+                **public_result,
+                "_revert_snapshot": {
+                    "entries": revert_entries,
+                    "created_tag_ids": created_tag_ids,
+                    "created_collections": created_collections_snap,
+                    "updated_collections": updated_collections_snap,
+                },
+            }
+            conn.execute(
+                """
+                UPDATE agent_proposals
+                SET status = 'applied', applied_result_json = ?, decided_at = ?
+                WHERE id = ?
+                """,
+                (json.dumps(stored_result, ensure_ascii=False), now, proposal_id),
+            )
+            updated = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+        assert updated is not None
+        self.log_activity(
+            "agent_proposal_applied",
+            f"采纳 Agent 提案「{updated['title']}」：执行 {applied_actions} 项动作，影响 {len(affected_entry_ids)} 条档案",
+        )
+        return self._serialize_proposal(updated), public_result
+
+    def revert_agent_proposal(self, proposal_id: int) -> tuple[dict[str, Any], int, int, int]:
+        """Field-level, conflict-safe revert of an applied proposal (H3, M2, M4)."""
+        now = time.time()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+            if not row:
+                raise LookupError("提案不存在")
+            if row["status"] != "applied":
+                raise ValueError(f"仅已采纳提案可回滚（当前状态：{row['status']}）")
+            stored = json.loads(row["applied_result_json"] or "{}")
+            snap = stored.get("_revert_snapshot") or {}
+            entry_snaps: dict[str, dict[str, Any]] = snap.get("entries") or {}
+            known_tags = {int(r[0]) for r in conn.execute("SELECT id FROM tags").fetchall()}
+            restored_entries = 0
+            skipped_conflicts = 0
+
+            for eid_str, state in entry_snaps.items():
+                eid = int(eid_str)
+                erow = conn.execute(
+                    """
+                    SELECT e.id, e.name, e.rel_path, e.file_key, e.size, e.mtime, e.quick_hash, e.starred, e.note
+                    FROM active_entries e
+                    JOIN mounts m ON m.id = e.mount_id
+                    WHERE m.enabled = 1 AND e.id = ?
+                    """,
+                    (eid,),
+                ).fetchone()
+                if not erow:
+                    skipped_conflicts += 1
+                    continue
+
+                expected_identity = state.get("identity")
+                if expected_identity is not None and self._entry_identity(erow) != expected_identity:
+                    skipped_conflicts += 1
+                    continue
+
+                fields = state.get("fields") or {}
+                entry_changed = False
+
+                if "starred" in fields:
+                    diff = fields["starred"]
+                    if int(erow["starred"]) == int(diff["after"]):
+                        conn.execute("UPDATE entries SET starred = ? WHERE id = ?", (int(diff["before"]), eid))
+                        entry_changed = True
+                    else:
+                        skipped_conflicts += 1
+
+                if "note" in fields:
+                    diff = fields["note"]
+                    if str(erow["note"] or "") == str(diff["after"] or ""):
+                        old_note = str(diff["before"] or "")
+                        py_full, py_abbr = build_search_pinyin(erow["name"], erow["rel_path"], old_note)
+                        conn.execute(
+                            "UPDATE entries SET note = ?, pinyin_full = ?, pinyin_abbr = ? WHERE id = ?",
+                            (old_note, py_full, py_abbr, eid),
+                        )
+                        entry_changed = True
+                    else:
+                        skipped_conflicts += 1
+
+                if "tags" in fields:
+                    diff = fields["tags"]
+                    cur_tags = self._normalize_tag_pairs(
+                        [
+                            [int(tr["tag_id"]), str(tr["source"])]
+                            for tr in conn.execute(
+                                "SELECT tag_id, source FROM entry_tags WHERE entry_id = ?", (eid,)
+                            ).fetchall()
+                        ]
+                    )
+                    expected_after = self._normalize_tag_pairs(diff["after"])
+                    before_pairs = self._normalize_tag_pairs(diff["before"])
+                    before_tids = {int(tid) for tid, _ in before_pairs}
+                    if cur_tags == expected_after and before_tids <= known_tags:
+                        conn.execute("DELETE FROM entry_tags WHERE entry_id = ?", (eid,))
+                        if before_pairs:
+                            conn.executemany(
+                                "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source) VALUES (?, ?, ?)",
+                                ((eid, int(tid), str(source)) for tid, source in before_pairs),
+                            )
+                        entry_changed = True
+                    else:
+                        skipped_conflicts += 1
+
+                if entry_changed:
+                    restored_entries += 1
+
+            # Revert created collections only if untouched since apply.
+            removed_collections = 0
+            for csnap in snap.get("created_collections") or []:
+                cid = int(csnap["id"])
+                crow = conn.execute(
+                    "SELECT id, name, icon, description, rules_json FROM smart_collections WHERE id = ?",
+                    (cid,),
+                ).fetchone()
+                if not crow:
+                    continue
+                if dict(crow) == csnap:
+                    cur = conn.execute("DELETE FROM smart_collections WHERE id = ?", (cid,))
+                    removed_collections += cur.rowcount
+                else:
+                    skipped_conflicts += 1
+
+            # Revert updated collections only if untouched since apply.
+            for usnap in snap.get("updated_collections") or []:
+                cid = int(usnap["id"])
+                before_col = usnap.get("before")
+                after_col = usnap.get("after")
+                crow = conn.execute(
+                    "SELECT id, name, icon, description, rules_json FROM smart_collections WHERE id = ?",
+                    (cid,),
+                ).fetchone()
+                if not crow or not before_col:
+                    continue
+                if after_col is None or dict(crow) == after_col:
+                    conn.execute(
+                        "UPDATE smart_collections SET icon = ?, description = ?, rules_json = ? WHERE id = ?",
+                        (
+                            before_col["icon"],
+                            before_col["description"],
+                            before_col["rules_json"],
+                            cid,
+                        ),
+                    )
+                else:
+                    skipped_conflicts += 1
+
+            # Clean up proposal-created tags only when no entries still reference them (M4).
+            for tid in snap.get("created_tag_ids") or []:
+                ref = conn.execute(
+                    "SELECT 1 FROM entry_tags WHERE tag_id = ? LIMIT 1", (int(tid),)
+                ).fetchone()
+                if not ref:
+                    conn.execute("DELETE FROM tags WHERE id = ?", (int(tid),))
+
+            public_stored = {k: v for k, v in stored.items() if not k.startswith("_")}
+            public_stored["reverted_entries"] = restored_entries
+            public_stored["removed_collections"] = removed_collections
+            public_stored["skipped_conflicts"] = skipped_conflicts
+            conn.execute(
+                """
+                UPDATE agent_proposals
+                SET status = 'reverted', applied_result_json = ?, decided_at = ?
+                WHERE id = ?
+                """,
+                (json.dumps(public_stored, ensure_ascii=False), now, proposal_id),
+            )
+            updated = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+        assert updated is not None
+        self.log_activity(
+            "agent_proposal_reverted",
+            f"回滚 Agent 提案「{updated['title']}」：恢复 {restored_entries} 条档案"
+            + (f"，跳过 {skipped_conflicts} 项冲突" if skipped_conflicts else ""),
+        )
+        return self._serialize_proposal(updated), restored_entries, removed_collections, skipped_conflicts

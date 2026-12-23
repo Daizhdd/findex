@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid,
+  ArrowDown, ArrowUp, Bot, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid,
   List, Moon, PanelLeft, RefreshCw, Search, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
+import type { AgentConnection } from './agentTypes'
 
 interface TopBarProps {
   title: string
@@ -22,6 +23,9 @@ interface TopBarProps {
   scanning: boolean
   onOpenMountModal: () => void
   onOpenMirrorModal: () => void
+  onOpenAgent: () => void
+  agentConnection: AgentConnection
+  pendingProposals: number
   health: boolean
   hasMounts: boolean
   narrow: boolean
@@ -35,6 +39,7 @@ export function TopBar({
   title, subtitle, search, onSearchChange, filtered, onOpenFilters, viewMode, onViewModeChange,
   sortBy, sortDir, onSortChange, theme, onToggleTheme, onScanAll, scanning,
   onOpenMountModal, onOpenMirrorModal, health, hasMounts,
+  onOpenAgent, agentConnection, pendingProposals,
   narrow, sidebarOpen, onToggleSidebar, shortcutsEnabled, busy,
 }: TopBarProps) {
   const showFileControls = hasMounts && !health
@@ -194,6 +199,16 @@ export function TopBar({
             </button>
           </div>
         </div>
+        <button className="shell-button agent-entry" onClick={onOpenAgent} aria-haspopup="dialog"
+          aria-label={`Agent / MCP${pendingProposals ? `，${pendingProposals} 个待审批提案` : ''}`}
+          title={`Agent / MCP · ${agentConnection === 'connected' ? '实时同步中' : agentConnection === 'connecting' ? '正在连接' : '正在重连'}`}>
+          <span className="relative">
+            <Bot size={18} />
+            {agentConnection === 'connected' && <span className="agent-online" />}
+          </span>
+          <span className="max-[1120px]:hidden">Agent / MCP</span>
+          {pendingProposals > 0 && <span className="agent-count">{pendingProposals > 99 ? '99+' : pendingProposals}</span>}
+        </button>
         <button className="shell-button primary max-[460px]:w-[38px]"
           onClick={onOpenMountModal} title="挂载目录" aria-label="挂载目录">
           <FolderPlus size={17} className="shrink-0" />

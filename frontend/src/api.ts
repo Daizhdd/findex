@@ -12,6 +12,7 @@ import type {
 import type { EntryFilters } from './components/entryFiltersModel'
 import type { IntakeRequest, LocalDiscoveryData, ScanJobStatus } from './components/discoveryTypes'
 import type { SyncMode } from './components/MountSyncModeControl'
+import type { AgentLogPage, AgentProposal, AgentRevertResult, AgentStatusData } from './components/agentTypes'
 
 // The list and full-scope mirror must always use the same search constraints.
 export function entryScope(nav: NavSection, search: string, filters: EntryFilters) {
@@ -56,6 +57,27 @@ type EntryPage = { items: EntryItem[]; total: number; limit: number; offset: num
 
 export const api = {
   getOverview: (signal?: AbortSignal) => request<OverviewData>('/api/overview', { signal }),
+
+  getAgentStatus: () => request<AgentStatusData>('/api/agent/status'),
+
+  listAgentProposals: (status: AgentProposal['status'] | 'all' = 'all', limit = 50) =>
+    request<{ items: AgentProposal[]; pending_count: number }>(`/api/agent/proposals?status=${status}&limit=${limit}`),
+
+  applyAgentProposal: (id: number) =>
+    request<{
+      proposal: AgentProposal
+      result: Required<Pick<AgentProposal['applied_result'], 'applied_actions' | 'affected_entries' | 'created_collections' | 'created_tags'>>
+    }>(`/api/agent/proposals/${id}/apply`, { method: 'POST' }),
+
+  rejectAgentProposal: (id: number, reason?: string) =>
+    request<{ proposal: AgentProposal }>(`/api/agent/proposals/${id}/reject`, {
+      method: 'POST', body: JSON.stringify({ reason }),
+    }),
+
+  revertAgentProposal: (id: number) =>
+    request<AgentRevertResult>(`/api/agent/proposals/${id}/revert`, { method: 'POST' }),
+
+  listAgentLogs: (limit = 50) => request<AgentLogPage>(`/api/agent/logs?limit=${limit}`),
 
   listEntries: (
     params: Record<string, string | number | boolean | undefined | null>,

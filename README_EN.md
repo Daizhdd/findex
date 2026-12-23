@@ -2,9 +2,9 @@
 
 # Findex · 拾序
 
-**Zero-Intrusion Local File Indexing & Virtual Classification Workbench**
+**Zero-Intrusion Local File Indexing Workbench & Safe MCP Control Plane for AI Agents**
 
-*Keep files in their original folders and find them with search, advanced filters, tags, and smart collections. Indexing never moves or renames your files.*
+*Keep files in their original folders and organize them via fast search, tags, smart collections, or any MCP-enabled AI Agent. Neither indexing nor Agents ever move, rename, or delete original files.*
 
 <p>
   <a href="./README.md">简体中文</a> · <strong>English</strong>
@@ -12,6 +12,7 @@
 
 <p>
   <a href="https://github.com/Daizhdd/findex/releases/latest"><strong>Download Windows Portable EXE</strong></a>
+  · <a href="#ai-agent-mcp-workbench">MCP Workbench</a>
   · <a href="#key-features">Key Features</a>
   · <a href="#quick-start">Quick Start</a>
   · <a href="#keyboard-shortcuts">Shortcuts</a>
@@ -26,10 +27,11 @@
   <a href="https://github.com/Daizhdd/findex/actions/workflows/checks.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/Daizhdd/findex/checks.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
   </a>
+  <img src="https://img.shields.io/badge/MCP-19%20Tools%20%28stdio%29-7C3AED?style=flat-square" alt="MCP 19 Tools" />
   <img src="https://img.shields.io/badge/Python-3.11+-2B6294?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/FastAPI-Backend-2D7554?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-C5522D?style=flat-square&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/SQLite-Local%20Index-5A564D?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" />
+  <img src="https://img.shields.io/badge/SQLite-FTS5%20Index-5A564D?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite FTS5" />
   <img src="https://img.shields.io/badge/License-MIT-B27816?style=flat-square" alt="MIT License" />
 </p>
 
@@ -61,6 +63,31 @@ Most automatic file organizers physically move or rename files on disk—which q
 | **Real-Time Sync** | Requires manual re-runs | **Built-in Watchdog listener auto-syncs local changes** |
 | **OS File Explorer View** | Mutates original folder layout | **Previewable lossless mirror export via `.lnk` shortcuts or hardlinks** |
 | **Distribution** | Heavy runtime or manual setup | **Portable single-file Windows EXE (native WebView2) & local web console** |
+| **AI Agent Control** | Raw shell scans burn tokens and risk `rm` accidents | **Built-in standard MCP Server (`Findex.exe --mcp`), 19 tiered safe tools + live desktop SSE + Human Approval Inbox** |
+
+---
+
+## AI Agent MCP Workbench
+
+`v1.0.0` ships a zero-dependency standard **MCP (Model Context Protocol) JSON-RPC 2.0 over stdio** server right inside the single portable **`Findex.exe`** (`Findex.exe --mcp` or `python -m app.mcp_server`). Connect **Claude Code, Cursor, T3 Code, Antigravity, Codex**, or any MCP client without buying extra API keys:
+
+- **3-Tier Safety Model (Zero Original File Mutation)**:
+  - **L1 Read-Only Perception (10 tools)**: Instant FTS5 search, token-budgeted read-only excerpts for text/code, Office (`.docx/.xlsx/.pptx`), `.zip` trees, folded project `README`s, and image dimensions (enforcing symlink/reparse checks and enabled-mount boundaries), plus exact SHA-256 duplicate & space checkups.
+  - **L2 Zero-Intrusion Organization (7 tools)**: Batch tagging, batch summary notes (updating Pinyin + FTS5 indexes), batch starring, dynamic Smart Collections, and preview-only lossless mirrors—fully audited with **60-second `Ctrl + Z` / `findex_undo_last_batch` undo**.
+  - **L3 Human Approval Inbox (2 tools)**: Agents submit structured multi-step organization and duplicate-review plans via `findex_submit_organization_plan` straight into the desktop inbox for one-click **Apply**, **Reject**, or **field-level conflict-safe Revert** (verifying file identity and preserving subsequent manual edits).
+- **Live Desktop SSE Sync**: When Findex desktop is open, MCP proxies through a scoped loopback token (`runtime.json`, owner-only ACL, no system proxies, no 3xx redirects, `request_id` write idempotency) so tags, notes, collections, and proposal badges appear live in the UI. When closed, it seamlessly operates directly on portable `data/findex.db`.
+- **One-Click Client Config & Benchmark Vault**: Open **Agent / MCP** in the top bar to copy ready-to-paste configs for Cursor / Antigravity / Claude Code CLI / T3 Code, and use `scripts/create_mcp_benchmark_vault.py` to generate a reproducible 200-file messy vault for demos and multi-model cost benchmarks.
+
+```json
+{
+  "mcpServers": {
+    "findex": {
+      "command": "D:\\path\\to\\Findex.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
 
 ---
 
@@ -161,7 +188,7 @@ cd frontend
 npm ci
 npm run dev
 
-# 3. Full backend test suite (225 tests)
+# 3. Full backend test suite (238 tests)
 cd backend
 pytest -v
 ```
@@ -195,10 +222,11 @@ pytest -v
 flowchart LR
     FS["Local Filesystem (Read-Only)"] --> Scan["Scanner + Project Folding"]
     FS --> Watch["Watchdog Live Sync"]
-    Scan --> DB["Local SQLite Index"]
+    Scan --> DB["Local SQLite FTS5 Index"]
     Watch --> DB
-    DB --> API["FastAPI Local Server (Same-Origin Guard)"]
-    API --> UI["React 19 + Tailwind CSS Console"]
+    DB --> API["FastAPI Local Server (Same-Origin Guard + SSE)"]
+    MCP["AI Agent / MCP Client (Findex.exe --mcp)"] -->|Loopback Token Proxy / Offline DB| API
+    API --> UI["React 19 + Tailwind CSS Console & Proposal Inbox"]
     API --> Desktop["Windows Desktop EXE (WebView2 Portable)"]
     API --> Preview["Read-Only Previews (Office / ZIP / Media / HTML)"]
     API --> Action["Safe OS Actions (Open / Reveal / Lossless Mirror)"]
@@ -217,11 +245,14 @@ findex/
 ├── backend/
 │   ├── desktop.py              # Native Windows WebView2 desktop launcher
 │   ├── requirements.txt
-│   ├── app/                    # FastAPI app, SQLite FTS5 DB, discovery, async scan jobs, sync modes, previews, undo
-│   └── tests/                  # 13 test modules, 225 automated tests
+│   ├── app/                    # FastAPI app, SQLite FTS5 DB, MCP server & 19 tools, SSE hub, discovery, previews, undo
+│   └── tests/                  # 14 test modules, 238 automated tests
 ├── frontend/
-│   └── src/                    # React 19 + Tailwind v4 workbench UI
+│   └── src/                    # React 19 + Tailwind v4 workbench UI + Agent MCP Workbench & Proposal Inbox
+├── scripts/
+│   └── create_mcp_benchmark_vault.py  # Reproducible 200-file messy vault generator for demos & benchmarks
 └── docs/
+    ├── MCP_ARCHITECTURE.md     # MCP Agent workbench architecture & API contract
     ├── local-access.md         # Localhost & same-origin access guide
     ├── AI_ARCHITECTURE.md      # Pluggable AI extension blueprint
     └── screenshots/            # Documentation screenshots
@@ -243,8 +274,9 @@ findex/
 - [x] Standalone portable Windows desktop EXE (Edge WebView2 native window)
 - [x] One-click local machine intake wizard with system-noise filtering and async scan progress bar
 - [x] SQLite FTS5 trigram full-text acceleration and per-mount realtime / interval / manual sync modes
-- [ ] System tray residency & optional launch at login
-- [ ] Pluggable AI summaries & auto-tagging (local Ollama / OpenAI-compatible API, see [AI Architecture](./docs/AI_ARCHITECTURE.md))
+- [x] **Findex MCP Agent Workbench (v1.0.0)**: 19 L1/L2/L3 safe tools, zero-dependency `Findex.exe --mcp`, live desktop SSE sync, and Human Approval Proposal Inbox with conflict-safe field-level revert
+- [ ] System tray residency, single-instance guard & optional launch at login
+- [ ] Built-in pluggable AI summaries & auto-tagging (local Ollama / OpenAI-compatible API, see [AI Architecture](./docs/AI_ARCHITECTURE.md))
 
 ---
 
