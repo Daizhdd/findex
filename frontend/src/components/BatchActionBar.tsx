@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  NotebookPen,
   Star,
   StarOff,
   Tag as TagIcon,
@@ -20,6 +21,10 @@ import type { TagItem } from '../types'
 export type BatchTagMode = 'add' | 'remove' | 'replace'
 
 export interface BatchActionBarProps {
+  onNotes: (ids: number[]) => void
+  onSelectMatches: () => void
+  totalMatches: number
+  selectedVisible: number
   onAnalyze: (ids: number[]) => void
   selectedIds: number[]
   selectedCount: number
@@ -53,6 +58,7 @@ const MODE_OPTIONS: {
 ]
 
 export function BatchActionBar({
+  onNotes, onSelectMatches, totalMatches, selectedVisible,
   onAnalyze,
   selectedIds,
   selectedCount,
@@ -136,7 +142,7 @@ export function BatchActionBar({
 
   if (selectedCount <= 0) return null
 
-  const isAllSelected = totalVisibleCount > 0 && selectedCount >= totalVisibleCount
+  const isAllSelected = totalVisibleCount > 0 && selectedVisible === totalVisibleCount
   const pickedCount = pickedTagIds.size
   const canApplyTags = !disabled && pickedCount <= 200 && (tagMode === 'replace' || pickedCount > 0)
 
@@ -241,6 +247,12 @@ export function BatchActionBar({
           可复制全部路径。收藏、打标和镜像导出每次最多 5,000 项，请缩小选择范围。
         </p>}
         {/* Left: Selection status & quick shortcuts */}
+        {totalMatches > totalVisibleCount && <div className="w-full flex flex-wrap items-center justify-center gap-2 text-xs">
+          <span>{selectedCount > selectedVisible ? `含未加载的 ${selectedCount-selectedVisible} 项` : `已加载 ${totalVisibleCount} / ${totalMatches} 项`}</span>
+          {totalMatches <= 5000 ? <button type="button" className="text-[var(--accent)] underline cursor-pointer"
+            onClick={onSelectMatches} disabled={isBusy || selectedCount === totalMatches}>全选全部 {totalMatches} 项</button>
+            : <span>跨页全选上限 5,000 项，请先筛选</span>}
+        </div>}
         <div className="flex items-center gap-1.5">
           <div
             aria-live="polite"
@@ -301,6 +313,9 @@ export function BatchActionBar({
             <Sparkles size={15} />智能整理
           </button>
           {/* Batch Star */}
+          <button type="button" className="shell-button" onClick={() => onNotes(selectedIds)} disabled={disabled}>
+            <NotebookPen size={15} />批量备注
+          </button>
           <button
             type="button"
             onClick={() => handleStar(true)}

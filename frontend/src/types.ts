@@ -41,6 +41,7 @@ export interface ScanResult {
 }
 
 export interface EntryItem {
+  search_hit?: { scope: string; before: string; match: string; after: string }
   ai_summary?: string
   id: number
   mount_id: number

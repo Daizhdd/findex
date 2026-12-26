@@ -260,6 +260,14 @@ findex/
 
 ---
 
+## v1.2 · Local document search and cross-page selection
+
+Open **搜索工具 → 正文索引** to opt in per folder. Search with `正文:"release notes"` for a phrase or `正文:release notes` for both words. Matches appear in context. Other prefixes cover filenames (`文件名:`), notes (`备注:`), tags (`标签:`) and summaries (`摘要:`). Save a search to reopen its scope, filters and sort order from the sidebar.
+
+Excerpts stay in the local SQLite database as plain text. They are limited to 20,000 characters per file and 64 MiB of text per mounted folder. Supported formats include text, Markdown, CSV/TSV, modern Office documents and the first five pages of PDFs up to 24 MiB. PDF extraction requires pypdf in source mode. Changed files need a manual index update. Clearing the index does not securely erase disk history.
+
+Explicitly select up to 5,000 matching items across pages. Preview batch note changes before applying them. Conflicting changes invalidate the preview. Undo the last batch within 60 seconds.
+
 ## v1.1 · Optional AI enrichment and Windows tray
 
 Open **智能整理** from the toolbar, multi-selection or file details. Choose DeepSeek, OpenAI or a compatible HTTPS endpoint, enter your provider key and grant access per folder. No local model is required. Analysis is off by default. Expand a file after estimation to check the exact excerpt before confirming. Provider charges may apply. Search summaries separately from manual notes, review tags, or enable confidence-based acceptance. A batch can be rolled back from its history.
@@ -284,6 +292,7 @@ Right-click the tray icon to enable close-to-tray or sign-in startup. Both are o
 - [x] System tray residency, single-instance guard and optional launch at login
 - [x] API-based summaries, tag review, optional automatic tagging and per-batch rollback
 - [x] Two-character Chinese search index, independent search snapshots and incremental sync for file edits
+- [x] Opt-in local document search, saved queries, cross-page selection and reversible batch notes
 
 ---
 

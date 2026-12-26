@@ -31,7 +31,7 @@
 }
 .agent-count { background: var(--accent); color: var(--on-accent); }
 .agent-zero { background: var(--bg-hover); color: var(--ink-muted); }
-@media (width < 1120px) {
+@media (640px <= width < 1120px) {
   .shell-button.agent-entry { width: 36px; padding: 0; }
   .agent-entry .agent-count { position: absolute; top: -6px; right: -6px; box-shadow: 0 0 0 2px var(--bg-surface); }
 }

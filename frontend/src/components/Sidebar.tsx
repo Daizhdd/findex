@@ -1,14 +1,18 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
+  Activity, Bookmark, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
   Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData, SmartCollection } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatRelativeTime } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
+import { scopeLabel, unpack, type Saved, type SearchState } from './searchState'
 import { formatSyncModeShort, MountSyncModeControl, type SyncMode } from './MountSyncModeControl'
 
 interface SidebarProps {
+  saved: Saved[]
+  onApplySearch: (state: SearchState) => void
+  onManageSearch: () => void
   overview: OverviewData | null
   activeNav: NavSection
   onSelectNav: (nav: NavSection) => void
@@ -58,6 +62,7 @@ function sameNav(a: NavSection, b: NavSection) {
 }
 
 export function Sidebar({
+  saved, onApplySearch, onManageSearch,
   overview, activeNav, onSelectNav, onOpenMountModal, onOpenDiscoveryModal, onOpenCollectionModal,
   onScanMount, onUpdateMountSync, onDeleteMount, onDeleteCollection, scanningMountId, isScanningAll, onDismiss,
 }: SidebarProps) {
@@ -152,6 +157,21 @@ export function Sidebar({
           {row({ type: 'health' }, '无损体检', <Activity size={17} />)}
         </div>
 
+        {!!saved.length && overview && <Group title="常用搜索" action={
+          <button className="shell-icon size-7" onClick={onManageSearch} title="管理常用搜索" aria-label="管理常用搜索">
+            <Ellipsis size={16} />
+          </button>
+        }>
+          {saved.slice(0,5).map(item=>{
+            const state=unpack(item.params)
+            const label=scopeLabel(state.nav,overview)
+            return <button className="nav-row disabled:opacity-50" key={item.id} disabled={!label}
+              title={label ? label+' · '+state.search : '原范围已移除'} onClick={()=>onApplySearch(state)}>
+              <Bookmark size={15}/><span className="truncate">{item.name}</span>
+            </button>
+          })}
+          {saved.length>5 && <button className="nav-row" onClick={onManageSearch}>查看全部 {saved.length} 条搜索</button>}
+        </Group>}
         <Group title="挂载目录" action={
           <div className="flex items-center gap-0.5">
             <button

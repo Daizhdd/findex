@@ -157,6 +157,11 @@ export function DetailDrawer({
       </header>
 
       <div className="fx-scroll space-y-5 px-[18px] py-4">
+        {entry.search_hit && <section className="p-3 rounded-xl bg-[var(--forest-soft)]">
+          <h3 className="text-xs font-semibold text-[var(--forest)]">{entry.search_hit.scope}匹配</h3>
+          <p className="mt-1.5 leading-6 whitespace-pre-wrap">{entry.search_hit.before}<mark
+            className="bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">{entry.search_hit.match}</mark>{entry.search_hit.after}</p>
+        </section>}
         <section aria-label="预览与操作">
           <div className="mb-3 flex flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
             <FilePreview entry={entry} compact onOpen={onOpen} />

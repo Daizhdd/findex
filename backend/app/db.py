@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from weakref import WeakValueDictionary
 
 from .batch_undo import BatchField, BatchUndo, UNDO_SECONDS, snapshot
 from .ai.schema import SCHEMA as AI_SCHEMA
-from . import han_search
+from . import content_search, han_search
 from .config import DB_PATH, DEFAULT_SMART_COLLECTIONS
 from .pinyin import build_search_pinyin, normalize_query_tokens, to_pinyin_abbr, to_pinyin_full
 
@@ -338,6 +339,7 @@ class Database:
 
             conn.commit()
             conn.executescript(AI_SCHEMA)
+            content_search.initialize(conn, self._fts5_enabled)
 
     @property
     def fts5_enabled(self) -> bool:
@@ -846,6 +848,36 @@ class Database:
         self.log_activity("batch_tags", f"{mode_label}：影响 {len(valid_eids)} 项条目")
         return len(valid_eids)
 
+    @staticmethod
+    def _next_note(existing: str, text: str, mode: str) -> str:
+        if mode == "replace":
+            return text
+        if not text or text in existing:
+            return existing
+        return existing + ("\n" if existing and not existing.endswith("\n") else "") + text
+
+    @classmethod
+    def note_plan(cls, conn, ids, note, mode):
+        # Bind the preview to the exact files, operation and notes, including unseen pages.
+        digest = hashlib.sha256(json.dumps([mode, note]).encode())
+        changed, existing, total, examples = 0, 0, 0, []
+        for row in conn.execute(
+            "SELECT e.* FROM active_entries e JOIN mounts m ON m.id=e.mount_id "
+            "WHERE m.enabled=1 AND e.id IN (SELECT value FROM json_each(?)) ORDER BY e.id",
+            (json.dumps(ids),),
+        ):
+            total += 1
+            old = row["note"] or ""
+            new = cls._next_note(old, note.strip(), mode)
+            digest.update(json.dumps([row["id"], cls._entry_identity(row), old]).encode())
+            if old != new:
+                changed += 1
+                existing += bool(old.strip())
+                if len(examples) < 4:
+                    examples.append({"name": row["name"], "before": old, "after": new})
+        return {"total": total, "changed": changed, "existing": existing,
+                "examples": examples, "revision": digest.hexdigest()}
+
     def batch_update_notes(
         self,
         entry_ids: list[int],
@@ -853,6 +885,7 @@ class Database:
         mode: str = "replace",
         *,
         receipt: dict[str, Any] | None = None,
+        revision: str | None = None,
     ) -> int:
         unique_eids = list(dict.fromkeys(int(i) for i in entry_ids))
         if not unique_eids:
@@ -863,6 +896,8 @@ class Database:
         updated = 0
         clean_note = note.strip()
         with self._batch_write(unique_eids, "note", receipt) as conn:
+            if revision and self.note_plan(conn, unique_eids, note, mode)["revision"] != revision:
+                raise ValueError("选中档案或备注已变化，请重新预览")
             for i in range(0, len(unique_eids), 500):
                 chunk = unique_eids[i : i + 500]
                 ph = ",".join("?" for _ in chunk)
@@ -876,16 +911,7 @@ class Database:
                 ).fetchall()
                 updates: list[tuple[str, str, str, int]] = []
                 for r in rows:
-                    existing = (r["note"] or "").strip()
-                    if mode == "append" and existing:
-                        if clean_note and clean_note in existing:
-                            new_note = existing
-                        elif clean_note:
-                            new_note = f"{existing}\n{clean_note}"
-                        else:
-                            new_note = existing
-                    else:
-                        new_note = clean_note
+                    new_note = self._next_note(r["note"] or "", clean_note, mode)
                     py_full, py_abbr = build_search_pinyin(r["name"], r["rel_path"], new_note)
                     updates.append((new_note, py_full, py_abbr, int(r["id"])))
                 if updates:
@@ -962,6 +988,8 @@ class Database:
         sort_dir: str = "desc",
         limit: int = 120,
         offset: int = 0,
+        selection_only: bool = False,
+        with_hits: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         where: list[str] = ["m.enabled = 1"]
         indexed_terms = False
@@ -972,7 +1000,13 @@ class Database:
             # Keep LIKE's ASCII case folding, but search user input literally.
             return "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 
-        if q.strip():
+        scope, words = content_search.parse(q.strip())
+        if scope:
+            clause, values = content_search.predicate(scope, words, self._fts5_enabled)
+            where.append(clause)
+            params.extend(values)
+            indexed_terms = True
+        elif q.strip():
             term = q.strip()
             has_path_or_literal_special = any(ch in term for ch in ("/", "\\", "%", "_", "!", ":"))
             # Explorer's "Copy as path" quotes each filename. A single-line
@@ -1197,9 +1231,11 @@ class Database:
                     where_sql = " AND ".join(where)
                     params = values + params[used:]
 
+            columns = ("e.id,e.name,e.path,e.starred,trim(e.note)<>'' AS has_note" if selection_only
+                       else "e.*, m.name AS mount_name, m.path AS mount_path")
             rows = conn.execute(
                 f"""
-                SELECT e.*, m.name AS mount_name, m.path AS mount_path
+                SELECT {columns}
                 FROM {source}
                 JOIN mounts m ON m.id = e.mount_id
                 WHERE {where_sql}
@@ -1208,7 +1244,11 @@ class Database:
                 """,
                 params + [limit, offset],
             ).fetchall()
+            if selection_only:
+                return [dict(r) for r in rows], total
             items = self._attach_tags(conn, [dict(r) for r in rows])
+            if with_hits:
+                content_search.attach_hits(conn, items, scope, words)
             return items, total
 
     def update_full_hash(self, entry_id: int, full_hash: str) -> None:

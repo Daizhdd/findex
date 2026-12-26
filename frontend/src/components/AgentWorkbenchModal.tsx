@@ -8,7 +8,6 @@ import { formatDateTime, formatRelativeTime } from '../utils'
 import { AgentProposalCard, proposalLabels, revertSummary, type Decision, type ProposalFilter } from './AgentProposalCard'
 import type { AgentAuditLog, AgentConnection, AgentLogPage, AgentProposal, AgentStatusData } from './agentTypes'
 import { Dialog } from './Dialog'
-import './agentWorkbench.css'
 
 const tabs = [
   { id: 'inbox', label: '提案审批箱', icon: Inbox },
