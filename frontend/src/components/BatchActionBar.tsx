@@ -9,6 +9,7 @@ import {
   Loader2,
   Plus,
   Search,
+  Sparkles,
   Star,
   StarOff,
   Tag as TagIcon,
@@ -19,6 +20,7 @@ import type { TagItem } from '../types'
 export type BatchTagMode = 'add' | 'remove' | 'replace'
 
 export interface BatchActionBarProps {
+  onAnalyze: (ids: number[]) => void
   selectedIds: number[]
   selectedCount: number
   totalVisibleCount: number
@@ -51,6 +53,7 @@ const MODE_OPTIONS: {
 ]
 
 export function BatchActionBar({
+  onAnalyze,
   selectedIds,
   selectedCount,
   totalVisibleCount,
@@ -293,6 +296,10 @@ export function BatchActionBar({
 
         {/* Middle: Core batch operations */}
         <div className="flex flex-wrap items-center justify-center gap-1.5">
+          <button type="button" className="shell-button text-[var(--forest)]" title="智能整理"
+            onClick={() => onAnalyze(selectedIds)} disabled={isBusy}>
+            <Sparkles size={15} />智能整理
+          </button>
           {/* Batch Star */}
           <button
             type="button"

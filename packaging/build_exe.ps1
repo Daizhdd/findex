@@ -1,6 +1,7 @@
 ﻿param(
     [switch]$SkipFrontendBuild,
-    [switch]$SkipDeps
+    [switch]$SkipDeps,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,6 +11,9 @@ $FrontendDir = Join-Path $RepoRoot "frontend"
 $VenvPython = Join-Path $BackendDir ".venv\Scripts\python.exe"
 $IconPath = Join-Path $PSScriptRoot "findex.ico"
 $DistDir = Join-Path $RepoRoot "dist"
+if ($OutputDirectory) {
+    $DistDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+}
 $BuildDir = Join-Path $PSScriptRoot "build"
 
 function Invoke-Checked([string]$Program, [string[]]$Arguments) {

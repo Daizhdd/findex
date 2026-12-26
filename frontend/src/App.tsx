@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Sparkles, Star, Undo2, X } from 'lucide-react'
 import { api, type BatchReceipt } from './api'
 import { useEntries } from './useEntries'
@@ -24,6 +24,8 @@ import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import type { EntryItem, NavSection, OverviewData, SmartCollection } from './types'
 import { CATEGORY_STYLE, formatBytes } from './utils'
+
+const AssistantModal = lazy(() => import('./components/AssistantModal').then(m => ({ default: m.AssistantModal })))
 
 // Save cosmetic preferences only. Paths, selections and search terms stay in memory.
 function usePreference<T extends string>(key: string, allowed: readonly T[], fallback: T) {
@@ -88,6 +90,7 @@ export default function App() {
   const [showMountModal, setShowMountModal] = useState(false)
   const [showDiscoveryModal, setShowDiscoveryModal] = useState(false)
   const [showAgent, setShowAgent] = useState(false)
+  const [aiIds, setAiIds] = useState<number[] | null>(null)
   const [scanJob, setScanJob] = useState<ScanJobStatus | null>(null)
   const [cancellingJob, setCancellingJob] = useState(false)
   const dismissedJobId = useRef<string | null>(null)
@@ -542,7 +545,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -710,6 +713,7 @@ export default function App() {
           scanning={scanning}
           onOpenMountModal={addMount}
           onOpenAgent={() => setShowAgent(true)}
+          onOpenAI={() => setAiIds(multiSelect.selectedCount ? multiSelect.selectedList : selectedEntry ? [selectedEntry.id] : [])}
           agentConnection={connection}
           pendingProposals={pendingProposals}
           onOpenMirrorModal={() => {
@@ -874,7 +878,8 @@ export default function App() {
           {selectedEntry && (
             <DetailDrawer
               key={selectedEntry.id}
-              covered={Boolean(quickLookEntry) || showAgent}
+              covered={Boolean(quickLookEntry) || showAgent || !!aiIds}
+              onAnalyze={() => setAiIds([selectedEntry.id])}
               entry={selectedEntry}
               allTags={overview?.tags || []}
               onClose={() => setSelectedEntry(null)}
@@ -922,6 +927,10 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {aiIds && <Suspense fallback={<div role="status" className="fixed inset-0 grid place-items-center">正在打开智能整理…</div>}>
+        <AssistantModal ids={aiIds} entries={health ? (selectedEntry ? [selectedEntry] : []) : entries}
+          mounts={overview?.mounts ?? []} onClose={() => { setAiIds(null); queueAgentRefresh(true, true) }} />
+      </Suspense>}
       {showAgent && (
         <AgentWorkbenchModal
           connection={connection}
@@ -1021,6 +1030,7 @@ export default function App() {
       {/* Floating Batch Action Bar */}
       {!health && (
         <BatchActionBar
+          onAnalyze={setAiIds}
           selectedIds={multiSelect.selectedList}
           isBusy={undoing}
           selectedCount={multiSelect.selectedCount}

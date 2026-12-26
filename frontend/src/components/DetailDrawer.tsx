@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, Copy, ExternalLink, Eye, FolderOpen, Plus, X } from 'lucide-react'
+import { Check, Copy, ExternalLink, Eye, FolderOpen, Plus, Sparkles, X } from 'lucide-react'
 import { api } from '../api'
 import type { EntryItem, TagItem } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatDateTime } from '../utils'
@@ -7,6 +7,7 @@ import { Dialog } from './Dialog'
 import { FileMark, FilePreview, StarButton } from './FilePreview'
 
 interface DetailDrawerProps {
+  onAnalyze: () => void
   entry: EntryItem
   allTags: TagItem[]
   covered?: boolean
@@ -26,6 +27,7 @@ const TAG_PALETTE = [
 const NARROW = '(max-width: 1080px)'
 
 export function DetailDrawer({
+  onAnalyze,
   entry, allTags, covered, onClose, onEntryUpdated, onToggleStar, onOpen, onReveal, onQuickLook, onNotify,
 }: DetailDrawerProps) {
   const title = useId()
@@ -195,6 +197,13 @@ export function DetailDrawer({
           </dl>
         </section>
 
+        <section className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
+          <div className="flex items-center justify-between">
+            <h3 className="fx-label flex items-center gap-1.5"><Sparkles size={15} />智能摘要</h3>
+            <button className="fx-btn fx-outline" onClick={onAnalyze}>{entry.ai_summary ? '智能整理' : '生成摘要与标签'}</button>
+          </div>
+          {entry.ai_summary && <p className="text-[13px] leading-6 text-[var(--ink-secondary)]">{entry.ai_summary}</p>}
+        </section>
         <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4" aria-busy={savingTags}>
           <div className="flex items-center justify-between">
             <h3 className="fx-label">标签</h3>

@@ -11,7 +11,7 @@ from watchdog.observers import Observer
 
 from .config import DEFAULT_IGNORE_DIRS, TEMP_FILE_EXTENSIONS, TEMP_FILE_PREFIXES
 from .db import Database
-from .scanner import is_index_artifact, scan_mount
+from .scanner import is_index_artifact, refresh_modified, scan_mount
 
 
 class _MountEventHandler(FileSystemEventHandler):
@@ -40,7 +40,8 @@ class _MountEventHandler(FileSystemEventHandler):
         # Atomic saves often rename a temporary (ignored) file into place.
         for candidate in (event.src_path, event.dest_path):
             if candidate and not self._should_ignore(Path(os.fsdecode(candidate))):
-                self.manager.schedule_rescan(self.mount_id)
+                modified = Path(os.fsdecode(candidate)) if event.event_type == "modified" else None
+                self.manager.schedule_rescan(self.mount_id, modified)
                 return
 
 
@@ -65,6 +66,7 @@ class WatcherManager:
         self._interval_mounts: dict[int, float] = {}
         self._manual_mounts: set[int] = set()
         self._pending: dict[int, tuple[float, float]] = {}
+        self._modified: dict[int, set[Path]] = {}
         self._active: int | None = None
         self._errors: dict[int, str] = {}
         self._last_event_at: float | None = None
@@ -92,6 +94,7 @@ class WatcherManager:
                 observer, self._observer = self._observer, None
                 worker, self._worker = self._worker, None
                 self._pending.clear()
+                self._modified.clear()
                 self._watches.clear()
                 self._enabled_mounts.clear()
                 self._interval_mounts.clear()
@@ -133,6 +136,7 @@ class WatcherManager:
                 for mid in list(self._pending):
                     if mid not in available:
                         self._pending.pop(mid, None)
+                        self._modified.pop(mid, None)
                 self._errors = {
                     mid: m["scan_error"] if mid in available else "挂载目录不存在或不可访问"
                     for mid, m in mounts.items() if m["scan_error"] or mid not in available
@@ -156,13 +160,21 @@ class WatcherManager:
                     with self._condition:
                         self._watches[mid] = watch
 
-    def schedule_rescan(self, mount_id: int) -> None:
+    def schedule_rescan(self, mount_id: int, modified: Path | None = None) -> None:
         with self._condition:
             if mount_id not in self._enabled_mounts:
                 return
             self._last_event_at = time.time()
             self._events_handled += 1
             now = time.monotonic()
+            # A structural change always wins over a burst of file edits.
+            if modified and (mount_id not in self._pending or mount_id in self._modified):
+                paths = self._modified.setdefault(mount_id, set())
+                paths.add(modified)
+                if len(paths) > 64:
+                    self._modified.pop(mount_id)
+            else:
+                self._modified.pop(mount_id, None)
             # Keep coalescing until quiet, but do not starve continuously changing roots.
             _, deadline = self._pending.get(mount_id, (now, now + 5 * self.debounce_seconds))
             self._pending[mount_id] = (min(now + self.debounce_seconds, deadline), deadline)
@@ -213,10 +225,14 @@ class WatcherManager:
                     self._condition.wait(timeout=wait_for)
                     continue
                 self._pending.pop(mid)
+                changes = self._modified.pop(mid, None)
                 self._active = mid
             try:
-                result = scan_mount(self.db, mid, background=True)
-                error = result.get("error")
+                if changes and refresh_modified(self.db, mid, changes):
+                    error = None
+                else:
+                    result = scan_mount(self.db, mid, background=True)
+                    error = result.get("error")
             except Exception as exc:
                 error = str(exc) or type(exc).__name__
             with self._condition:

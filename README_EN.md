@@ -260,6 +260,12 @@ findex/
 
 ---
 
+## v1.1 · Optional AI enrichment and Windows tray
+
+Open **智能整理** from the toolbar, multi-selection or file details. Choose DeepSeek, OpenAI or a compatible HTTPS endpoint, enter your provider key and grant access per folder. No local model is required. Analysis is off by default. Expand a file after estimation to check the exact excerpt before confirming. Provider charges may apply. Search summaries separately from manual notes, review tags, or enable confidence-based acceptance. A batch can be rolled back from its history.
+
+Right-click the tray icon to enable close-to-tray or sign-in startup. Both are off by default. A second launch with the same data directory restores the existing desktop window. See the [usage and privacy guide in Chinese](./docs/V1_1.md).
+
 ## Roadmap
 
 - [x] Zero-intrusion SQLite index + Watchdog real-time background sync
@@ -275,8 +281,9 @@ findex/
 - [x] One-click local machine intake wizard with system-noise filtering and async scan progress bar
 - [x] SQLite FTS5 trigram full-text acceleration and per-mount realtime / interval / manual sync modes
 - [x] **Findex MCP Agent Workbench (v1.0.0)**: 19 L1/L2/L3 safe tools, zero-dependency `Findex.exe --mcp`, live desktop SSE sync, and Human Approval Proposal Inbox with conflict-safe field-level revert
-- [ ] System tray residency, single-instance guard & optional launch at login
-- [ ] Built-in pluggable AI summaries & auto-tagging (local Ollama / OpenAI-compatible API, see [AI Architecture](./docs/AI_ARCHITECTURE.md))
+- [x] System tray residency, single-instance guard and optional launch at login
+- [x] API-based summaries, tag review, optional automatic tagging and per-batch rollback
+- [x] Two-character Chinese search index, independent search snapshots and incremental sync for file edits
 
 ---
 

@@ -6,6 +6,7 @@ import os
 import stat
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -93,22 +94,26 @@ def _is_temp_file(name: str, ext: str) -> bool:
 
 def detect_project_type(dir_path: Path) -> str | None:
     """Inspect direct children of dir_path to decide if it is an atomic project/app unit."""
+    with os.scandir(dir_path) as entries:
+        return _project_marker(entries)
+
+
+def _project_marker(it) -> str | None:
     has_exe = False
     has_dll = False
-    with os.scandir(dir_path) as it:
-        for entry in it:
-            name = entry.name
-            if name == ".findex-unit" or name == ".organizeignore":
-                return "protected-unit"
-            if name in PROJECT_MARKER_FILES:
-                return PROJECT_MARKER_FILES[name]
-            ext = Path(name).suffix.lower()
-            if ext in PROJECT_MARKER_EXTS:
-                return PROJECT_MARKER_EXTS[ext]
-            if ext == ".exe":
-                has_exe = True
-            elif ext == ".dll":
-                has_dll = True
+    for entry in it:
+        name = entry.name
+        if name == ".findex-unit" or name == ".organizeignore":
+            return "protected-unit"
+        if name in PROJECT_MARKER_FILES:
+            return PROJECT_MARKER_FILES[name]
+        ext = Path(name).suffix.lower()
+        if ext in PROJECT_MARKER_EXTS:
+            return PROJECT_MARKER_EXTS[ext]
+        if ext == ".exe":
+            has_exe = True
+        elif ext == ".dll":
+            has_dll = True
     if has_exe and has_dll:
         return "portable-app"
     return None
@@ -141,6 +146,8 @@ def is_index_artifact(path: Path, db_path: Path) -> bool:
     if path.is_relative_to(THUMB_DIR):
         return True
     if path.parent == db_path.parent:
+        if path.name.lower().startswith(".findex-"):
+            return True
         if path.name in {
             db_path.name,
             db_path.name + "-wal",
@@ -157,6 +164,7 @@ def _summarize_project_dir(
     extra_patterns: list[str],
     db_path: Path,
     cancel_event: threading.Event | None = None,
+    children: list[os.DirEntry] | None = None,
 ) -> tuple[int, int, float]:
     """Bubble up errors instead of replacing a complete summary with a partial size."""
     total_size = file_count = 0
@@ -166,7 +174,8 @@ def _summarize_project_dir(
         if cancel_event and cancel_event.is_set():
             raise ScanCancelledError("扫描已取消")
         current = stack.pop()
-        with os.scandir(current) as it:
+        source = nullcontext(children) if current == dir_path and children is not None else os.scandir(current)
+        with source as it:
             for entry in it:
                 if cancel_event and (file_count & 63) == 0 and cancel_event.is_set():
                     raise ScanCancelledError("扫描已取消")
@@ -185,6 +194,50 @@ def _summarize_project_dir(
                     file_count += 1
                     latest_mtime = max(latest_mtime, st.st_mtime)
     return total_size, file_count, latest_mtime
+
+
+def refresh_modified(db: Database, mount_id: int, paths: set[Path]) -> bool:
+    """Fast path for edits to known regular files. Structural changes require reconciliation."""
+    from .actions import ensure_entry_safe_path
+
+    with db.scan_lock(mount_id):
+        mount = db.get_mount(mount_id)
+        if not mount or not mount["enabled"] or mount["scan_error"] or mount["sync_mode"] != "realtime":
+            return False
+        with db.read_snapshot() as conn:
+            rows = conn.execute(
+                "SELECT id,path FROM active_entries WHERE mount_id=? AND is_project=0 AND path IN "
+                f"({','.join('?' for _ in paths)})", [mount_id, *map(str, paths)]
+            ).fetchall()
+        if len(rows) != len(paths):
+            return False
+        now = time.time()
+        updates, delta = [], 0
+        try:
+            for row in rows:
+                item, path = ensure_entry_safe_path(db, row["id"])
+                if path != Path(row["path"]) or is_index_artifact(path, db.db_path):
+                    return False
+                st = path.stat(follow_symlinks=False)
+                if _is_link(st) or not stat.S_ISREG(st.st_mode):
+                    return False
+                digest = compute_quick_hash(path, st.st_size)
+                if st.st_size and not digest:
+                    return False
+                after = path.stat()
+                if not os.path.samestat(st, after) or (st.st_size, st.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                    return False
+                delta += st.st_size - item["size"]
+                updates.append((st.st_size, st.st_mtime, st.st_ctime, _file_key(st), digest, now, row["id"]))
+        except (OSError, RuntimeError):
+            return False
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany("UPDATE entries SET size=?,mtime=?,ctime=?,file_key=?,quick_hash=?,"
+                             "full_hash='',indexed_at=? WHERE id=?", updates)
+            conn.execute("UPDATE mounts SET total_size=total_size+?,last_scan_attempt_at=?,last_scanned_at=? "
+                         "WHERE id=?", (delta, now, now, mount_id))
+        return True
 
 
 def scan_mount(
@@ -284,8 +337,36 @@ def _scan_locked(
         current = stack.pop()
         emit_progress(current)
         try:
+            # Only retain one level. Reuse the probe for both ordinary and folded directories.
             with os.scandir(current) as it:
-                for entry in it:
+                if fold_projects and current != root:
+                    children = []
+                    for child in it:
+                        if cancel_event and len(children) % 64 == 0 and cancel_event.is_set():
+                            raise ScanCancelledError("扫描已取消")
+                        children.append(child)
+                    proj_type = _project_marker(children)
+                    if proj_type:
+                        st = current.stat()
+                        p_size, p_files, p_mtime = _summarize_project_dir(
+                            current, extra_patterns, db_path, cancel_event=cancel_event, children=children
+                        )
+                        records.append({
+                            "path": str(current), "rel_path": current.relative_to(root).as_posix(),
+                            "parent_dir": str(current.parent), "name": current.name, "ext": "",
+                            "is_project": True, "project_type": proj_type, "project_file_count": p_files,
+                            "category": "project", "size": p_size, "mtime": p_mtime or st.st_mtime,
+                            "ctime": st.st_ctime, "quick_hash": "",
+                        })
+                        tags = suggest_auto_tags(current.name, "", True, proj_type)
+                        if tags:
+                            auto_tag_queue.append((str(current), tags))
+                        project_count += 1
+                        total_size += p_size
+                        continue
+                else:
+                    children = it
+                for entry in children:
                     if cancel_event and ((file_count + project_count) & 31) == 0 and cancel_event.is_set():
                         raise ScanCancelledError("扫描已取消")
                     name = entry.name
@@ -300,35 +381,6 @@ def _scan_locked(
                         if _is_link(st):
                             continue
                         if stat.S_ISDIR(st.st_mode):
-                            if fold_projects:
-                                proj_type = detect_project_type(entry_path)
-                                if proj_type:
-                                    p_size, p_files, p_mtime = _summarize_project_dir(
-                                        entry_path, extra_patterns, db_path, cancel_event=cancel_event
-                                    )
-                                    rec = {
-                                        "path": str(entry_path),
-                                        "rel_path": rel_path.replace("\\", "/"),
-                                        "parent_dir": str(current),
-                                        "name": name,
-                                        "ext": "",
-                                        "is_project": True,
-                                        "project_type": proj_type,
-                                        "project_file_count": p_files,
-                                        "category": "project",
-                                        "size": p_size,
-                                        "mtime": p_mtime or st.st_mtime,
-                                        "ctime": st.st_ctime,
-                                        "quick_hash": "",
-                                    }
-                                    records.append(rec)
-                                    tags = suggest_auto_tags(name, "", True, proj_type)
-                                    if tags:
-                                        auto_tag_queue.append((rec["path"], tags))
-                                    project_count += 1
-                                    total_size += p_size
-                                    emit_progress(current)
-                                    continue
                             stack.append(entry_path)
                         elif stat.S_ISREG(st.st_mode):
                             ext = entry_path.suffix.lower()

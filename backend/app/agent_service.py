@@ -30,7 +30,7 @@ from .zip_preview import zip_preview
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "findex"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 _PROJECT_MANIFEST_FILES = (
     "README.md",
@@ -342,7 +342,9 @@ def _resolve_mcp_command(db_path: Path) -> tuple[str, list[str], dict[str, str],
         return exe, args, {}, "desktop"
 
     repo_root = BASE_DIR.parent
-    dist_exe = repo_root / "dist" / "Findex.exe"
+    dist_exe = repo_root / "dist" / f"v{SERVER_VERSION}" / "Findex.exe"
+    if not dist_exe.is_file():
+        dist_exe = repo_root / "dist" / "Findex.exe"
     if dist_exe.is_file():
         return str(dist_exe.resolve()), ["--mcp", "--db", str(resolved_db)], {}, "dev"
 
@@ -404,6 +406,7 @@ def _compact_entry(item: dict[str, Any]) -> dict[str, Any]:
         "project_type": item.get("project_type", ""),
         "starred": bool(item["starred"]),
         "note": item.get("note", ""),
+        "ai_summary": item.get("ai_summary", ""),
         "tags": [t["name"] for t in item.get("tags", [])],
     }
 

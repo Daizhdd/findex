@@ -78,7 +78,20 @@ def main() -> int:
         return mcp_main(mcp_argv)
 
     _enable_dpi_awareness()
+    instance = None
+    if sys.platform == "win32" and "--smoke-test" not in sys.argv:
+        from app.desktop_shell import DesktopInstance
+        instance = DesktopInstance(DATA_DIR)
+    try:
+        if instance and not instance.primary:
+            return 0
+        return _run_desktop(instance)
+    finally:
+        if instance:
+            instance.close()
 
+
+def _run_desktop(instance) -> int:
     from app.main import create_app
 
     if not (FRONTEND_DIST_DIR / "index.html").is_file():
@@ -147,14 +160,26 @@ def main() -> int:
         webview_storage = DATA_DIR / "webview"
         webview_storage.mkdir(parents=True, exist_ok=True)
 
-        webview.create_window(
+        window = webview.create_window(
             title="拾序 · Findex",
             url=base_url,
             width=1360,
             height=860,
             min_size=(960, 620),
             text_select=True,
+            hidden=bool(instance and "--background" in sys.argv),
         )
+        if instance:
+            from app.desktop_shell import attach_tray
+
+            def setup_tray():
+                try:
+                    window._findex_tray = attach_tray(window, instance, DATA_DIR)
+                except Exception as exc:
+                    window.hidden = False
+                    _show_error("拾序 · 托盘不可用", f"本次关闭窗口将退出应用。\n{exc}")
+
+            window.events.before_show += setup_tray
         webview.start(
             gui="edgechromium",
             private_mode=False,
