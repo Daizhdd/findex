@@ -719,8 +719,13 @@ class Database:
             with self.connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 before = snapshot(conn, ids, field) if receipt is not None else {}
+                if field == "annotations":
+                    last_tag = conn.execute("SELECT COALESCE(MAX(id), 0) FROM tags").fetchone()[0]
                 yield conn
                 undo = BatchUndo.capture(conn, field, before) if before else None
+                if field == "annotations" and undo:
+                    undo.created_tags = tuple(tuple(row) for row in conn.execute(
+                        "SELECT id,name,color FROM tags WHERE id>?", (last_tag,)))
             self._batch_undo = undo if undo and undo.changes else None
             if receipt is not None:
                 receipt.update(

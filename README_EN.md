@@ -260,6 +260,14 @@ findex/
 
 ---
 
+## v1.6 · Portable annotations
+
+Choose **备份与迁移** to download a plain-text `.findexpack` containing selected stars, notes and tag assignments. On the other machine, mount and scan the corresponding folder, choose **从备份恢复**, and review the proposed changes. Use **目录间迁移** for two folders already mounted on the same computer.
+
+Each package holds up to 10,000 records or 16 MiB. It includes relative paths and index fingerprints. Store it privately and import only trusted packages. Original files, AI summaries, automatically generated scanner tags, document excerpts and API credentials are excluded.
+
+Matching uses relative paths, indexed sizes and quick fingerprints, plus modification times for empty files and files over 64 KiB. Folded projects use type, size, file count and timestamp. No byte-for-byte verification is performed. Restore adds missing values and preserves existing notes. Previews expire after five minutes. Undo the last batch within 60 seconds. Subsequent edits are protected.
+
 ## v1.5 · Space Insights (Read-Only Index Analytics)
 
 Open **空间分析** from the sidebar to inspect storage usage from a single consistent SQLite read snapshot—zero disk scanning and zero file mutation:

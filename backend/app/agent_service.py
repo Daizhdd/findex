@@ -31,7 +31,7 @@ from .zip_preview import zip_preview
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "findex"
-SERVER_VERSION = "1.5.0"
+SERVER_VERSION = "1.6.0"
 
 _PROJECT_MANIFEST_FILES = (
     "README.md",

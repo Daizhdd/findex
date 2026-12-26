@@ -141,6 +141,8 @@ def _file_key(st: os.stat_result) -> str:
 
 
 def is_index_artifact(path: Path, db_path: Path) -> bool:
+    if path.name.lower().endswith(".findexpack"):
+        return True
     # A user may mount a parent of Findex itself. Never index/watch our own
     # SQLite writes, sidecar files, local runtime token files, or thumbnail cache.
     if path.is_relative_to(THUMB_DIR):
