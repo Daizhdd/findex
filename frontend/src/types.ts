@@ -41,6 +41,7 @@ export interface ScanResult {
 }
 
 export interface EntryItem {
+  ai_summary?: string
   id: number
   mount_id: number
   mount_name: string

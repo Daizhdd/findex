@@ -1,0 +1,54 @@
+.fx-assistant > .fx-panel { max-width: 770px; height: min(730px, 91dvh); }
+.fx-assistant .fx-header { padding: 14px 22px 6px; border: 0; }
+.ai-tabs { display: flex; padding: 0 22px; gap: 24px; border-bottom: 1px solid var(--border-subtle); }
+.ai-tabs button { padding: 12px 0; display: flex; align-items: center; gap: 6px; color: var(--ink-muted); cursor: pointer; border-bottom: 2px solid transparent; }
+.ai-tabs button:hover { color: var(--ink-primary); }
+.ai-tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.ai-scroll { flex: 1; overflow: auto; padding: 20px 24px; scrollbar-gutter: stable; }
+.ai-scroll h3 { font-size: 14px; font-weight: 600; }
+.ai-scroll p, .ai-scroll small { color: var(--ink-secondary); font-size: 12px; line-height: 1.7; }
+.ai-scroll p { margin: 5px 0; }
+.ai-scroll .ai-warning { padding: 10px 12px; background: var(--amber-soft); color: var(--amber); border-radius: 8px; }
+.ai-scroll [role=alert], .ai-status[role=alert] { color: var(--crimson); }
+.ai-callout { display: flex; gap: 12px; align-items: flex-start; background: var(--forest-soft); color: var(--forest); border-radius: 12px; padding: 16px; margin-bottom: 18px; }
+.ai-callout p { margin: 3px 0 0; }
+.ai-row, .ai-line { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.ai-row { min-height: 36px; }
+.ai-row small { flex: none; }
+.ai-line { width: 100%; min-height: 46px; padding: 6px 0; text-align: left; border-bottom: 1px solid var(--border-subtle); }
+.ai-line > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-line > small { max-width: 55%; }
+button.ai-line { cursor: pointer; }
+button.ai-line:hover { color: var(--accent); background-color: var(--accent-soft); }
+.ai-empty { padding: 68px 0; text-align: center; }
+.ai-metrics { display: flex; flex-wrap: wrap; margin: 10px 0; background: var(--bg-canvas); padding: 12px; gap: 10px 20px; border-radius: 10px; color: var(--ink-secondary); font-size: 12px; }
+.ai-metrics b { display: block; font-size: 16px; color: var(--ink-primary); }
+.ai-scroll article { padding: 14px 0; border-bottom: 1px solid var(--border-subtle); }
+.ai-scroll article p { font-size: 13px; margin: 2px 0 10px; }
+.ai-chip { display: inline-flex; gap: 6px; align-items: center; padding: 4px 8px; border-radius: 7px; background: var(--forest-soft); color: var(--forest); font-size: 12px; }
+.ai-chip button { padding: 4px; border-radius: 4px; cursor: pointer; }
+.ai-chip button:hover { background: var(--bg-surface); }
+.ai-form h3:not(:first-child) { margin-top: 24px; }
+.ai-form { min-width: 0; }
+.ai-form .fx-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ai-scroll progress { appearance: none; border: 0; border-radius: 4px; overflow: hidden; }
+.ai-scroll progress::-webkit-progress-bar { background: var(--bg-hover); }
+.ai-scroll progress::-webkit-progress-value { background: var(--forest); }
+.ai-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 10px 0 14px; }
+.ai-grid.budget { grid-template-columns: repeat(3,1fr); }
+.ai-form label { font-size: 12px; min-width: 0; color: var(--ink-secondary); }
+.ai-form input, .ai-form select, .ai-scroll progress { accent-color: var(--forest); }
+.ai-scroll progress { width: 100%; height: 8px; }
+.ai-form input:not([type=checkbox],[type=range]), .ai-form select { display: block; margin-top: 5px; width: 100%; border: 1px solid var(--border-strong); color: var(--ink-primary); background: var(--bg-canvas); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.ai-form .ai-line select { width: auto; max-width: 55%; margin: 0; }
+.ai-status { padding: 9px 22px; background: var(--bg-canvas); color: var(--forest); font-size: 12px; }
+.fx-assistant .fx-footer { color: var(--ink-secondary); font-size: 12px; flex-wrap: wrap; }
+@media (max-width: 580px) {
+  .ai-tabs { gap: 14px; padding: 0 12px; font-size: 12px; }
+  .ai-scroll { padding: 14px; scrollbar-gutter: auto; }
+  .ai-grid { grid-template-columns: 1fr; }
+  .ai-callout { padding: 12px; gap: 8px; }
+  .ai-callout > svg { display: none; }
+  .ai-metrics span { flex: 1 1 38%; }
+  .ai-form input:not([type=checkbox],[type=range]), .ai-form select { padding-inline: 6px; }
+}

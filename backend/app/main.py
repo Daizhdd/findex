@@ -27,6 +27,8 @@ from .actions import (
     reveal_in_explorer,
 )
 from .agent_service import build_agent_status, execute_mcp_tool
+from .ai.routes import router as ai_router
+from .ai.service import Assistant
 from .config import (
     BASE_DIR,
     CATEGORY_META,
@@ -83,12 +85,14 @@ def create_app(
     watcher = WatcherManager(db=db)
     scan_jobs = ScanJobManager(db=db, watcher=watcher)
     event_hub = AgentEventHub()
+    assistant = Assistant(db, event_hub)
     internal_token = generate_internal_token()
     effective_runtime_url = runtime_url or os.environ.get("FINDEX_RUNTIME_URL") or None
     runtime_data_dir = db.db_path.parent if db_path is not None else DATA_DIR
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        assistant.recover()
         THUMB_DIR.mkdir(parents=True, exist_ok=True)
         if effective_runtime_url:
             write_runtime_info(
@@ -105,17 +109,19 @@ def create_app(
             if effective_runtime_url:
                 clear_runtime_info(data_dir=runtime_data_dir, pid=os.getpid())
             scan_jobs.shutdown()
+            assistant.shutdown()
             if enable_watcher:
                 watcher.stop()
 
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.0.0",
+        version="1.1.0",
         lifespan=lifespan,
     )
 
     app.add_middleware(LocalAccessMiddleware, internal_token=internal_token)
+    app.include_router(ai_router(assistant))
 
     app.state.db = db
     app.state.watcher = watcher

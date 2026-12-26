@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, Bot, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid,
+  ArrowDown, ArrowUp, Bot, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid, Sparkles,
   List, Moon, PanelLeft, RefreshCw, Search, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
 import type { AgentConnection } from './agentTypes'
@@ -24,6 +24,7 @@ interface TopBarProps {
   onOpenMountModal: () => void
   onOpenMirrorModal: () => void
   onOpenAgent: () => void
+  onOpenAI: () => void
   agentConnection: AgentConnection
   pendingProposals: number
   health: boolean
@@ -39,7 +40,7 @@ export function TopBar({
   title, subtitle, search, onSearchChange, filtered, onOpenFilters, viewMode, onViewModeChange,
   sortBy, sortDir, onSortChange, theme, onToggleTheme, onScanAll, scanning,
   onOpenMountModal, onOpenMirrorModal, health, hasMounts,
-  onOpenAgent, agentConnection, pendingProposals,
+  onOpenAgent, onOpenAI, agentConnection, pendingProposals,
   narrow, sidebarOpen, onToggleSidebar, shortcutsEnabled, busy,
 }: TopBarProps) {
   const showFileControls = hasMounts && !health
@@ -125,8 +126,8 @@ export function TopBar({
               inputMode="search"
               autoComplete="off"
               aria-keyshortcuts="Control+K Meta+K /"
-              aria-label="搜索文件名、拼音全拼/首字母、路径、备注或标签"
-              title="搜索文件名、拼音、路径、备注或标签，也可粘贴资源管理器复制的多条带引号路径 (Ctrl+K 或 /)"
+              aria-label="搜索文件名、拼音全拼/首字母、路径、摘要、备注或标签"
+              title="搜索文件名、拼音、路径、摘要、备注或标签，也可粘贴资源管理器复制的多条带引号路径 (Ctrl+K 或 /)"
               value={search}
               onPaste={(e) => {
                 const raw = e.clipboardData.getData('text/plain').trim()
@@ -147,7 +148,7 @@ export function TopBar({
                   document.querySelector<HTMLElement>('main [data-file-primary]')?.focus()
                 }
               }}
-              placeholder={narrow ? '搜索档案或拼音' : '搜索文件名、拼音全拼/首字母、路径、备注或标签...'}
+              placeholder={narrow ? '搜索档案或拼音' : '搜索文件、拼音、路径、摘要、备注或标签…'}
               className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-[var(--ink-muted)] focus:outline-none"
             />
             {search ? (
@@ -199,6 +200,10 @@ export function TopBar({
             </button>
           </div>
         </div>
+        <button className="shell-button" onClick={onOpenAI} aria-haspopup="dialog" title="智能整理" aria-label="智能整理">
+          <Sparkles size={17} className="text-[var(--forest)]" />
+          <span className="max-[1280px]:hidden">智能整理</span>
+        </button>
         <button className="shell-button agent-entry" onClick={onOpenAgent} aria-haspopup="dialog"
           aria-label={`Agent / MCP${pendingProposals ? `，${pendingProposals} 个待审批提案` : ''}`}
           title={`Agent / MCP · ${agentConnection === 'connected' ? '实时同步中' : agentConnection === 'connecting' ? '正在连接' : '正在重连'}`}>

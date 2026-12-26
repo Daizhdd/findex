@@ -13,6 +13,8 @@ from typing import Any, Iterator
 from weakref import WeakValueDictionary
 
 from .batch_undo import BatchField, BatchUndo, UNDO_SECONDS, snapshot
+from .ai.schema import SCHEMA as AI_SCHEMA
+from . import han_search
 from .config import DB_PATH, DEFAULT_SMART_COLLECTIONS
 from .pinyin import build_search_pinyin, normalize_query_tokens, to_pinyin_abbr, to_pinyin_full
 
@@ -200,12 +202,25 @@ class Database:
         self._batch_undo: BatchUndo | None = None
         self._scan_locks: WeakValueDictionary[int, threading.RLock] = WeakValueDictionary()
         self._fts5_enabled = False
+        self._han_enabled = False
         self.init_db()
 
     def scan_lock(self, mount_id: int) -> threading.RLock:
         """Serialize watcher, HTTP and mount settings changes without locking other mounts."""
         with self._lock:
             return self._scan_locks.setdefault(mount_id, threading.RLock())
+
+    @contextmanager
+    def read_snapshot(self) -> Iterator[sqlite3.Connection]:
+        """WAL readers see one committed revision, even during a long scan transaction."""
+        conn = sqlite3.connect(str(self.db_path), timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
+            yield conn
+        finally:
+            conn.close()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -221,6 +236,8 @@ class Database:
             conn.execute("PRAGMA temp_store = MEMORY;")
             try:
                 yield conn
+                if self._han_enabled and conn.in_transaction and conn.total_changes:
+                    han_search.flush(conn)
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -289,6 +306,10 @@ class Database:
                     ],
                 )
             self._init_fts5(conn)
+            if self._fts5_enabled:
+                han_search.initialize(conn)
+                self._han_enabled = True
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_active_name ON entries(missing_since, name COLLATE NOCASE, id)")
             # Clean any previously indexed local runtime token files (defense-in-depth for H2).
             runtime_exact = str((self.db_path.parent / "runtime.json").resolve())
             runtime_prefix = runtime_exact + "."
@@ -314,6 +335,9 @@ class Database:
                             now,
                         ),
                     )
+
+            conn.commit()
+            conn.executescript(AI_SCHEMA)
 
     @property
     def fts5_enabled(self) -> bool:
@@ -486,7 +510,8 @@ class Database:
             conn.execute("BEGIN IMMEDIATE")
             existing = {
                 row["path"]: row for row in conn.execute(
-                    "SELECT id, path, file_key, quick_hash, missing_since, note FROM entries WHERE mount_id = ?",
+                    "SELECT id, path, file_key, quick_hash, missing_since, note, size, mtime, ctime, "
+                    "is_project, project_type, project_file_count, category FROM entries WHERE mount_id = ?",
                     (mount_id,),
                 )
             }
@@ -507,7 +532,15 @@ class Database:
                     note_val = str(old["note"] or "")
                     del existing[old["path"]]
                 elif rec["path"] in existing:
-                    note_val = str(existing[rec["path"]]["note"] or "")
+                    current = existing[rec["path"]]
+                    if current["missing_since"] is None and all(
+                        current[k] == rec.get(k, "") for k in (
+                            "file_key", "quick_hash", "size", "mtime", "ctime", "is_project",
+                            "project_type", "project_file_count", "category",
+                        )
+                    ):
+                        continue  # Avoid re-tokenizing unchanged entries through all FTS triggers.
+                    note_val = str(current["note"] or "")
                 py_full, py_abbr = build_search_pinyin(rec["name"], rec["rel_path"], note_val)
                 cur = conn.execute(
                     """
@@ -616,6 +649,12 @@ class Database:
         for i in range(0, len(ids), chunk_size):
             chunk = ids[i : i + chunk_size]
             placeholders = ",".join("?" for _ in chunk)
+            summaries = conn.execute(
+                f"SELECT entry_id, summary FROM ai_current WHERE entry_id IN ({placeholders})", chunk
+            )
+            by_id = {row["entry_id"]: row["summary"] for row in summaries}
+            for item in entries[i:i + chunk_size]:
+                item["ai_summary"] = by_id.get(item["id"], "")
             rows = conn.execute(
                 f"""
                 SELECT et.entry_id, t.id, t.name, t.color, et.source
@@ -925,6 +964,8 @@ class Database:
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
         where: list[str] = ["m.enabled = 1"]
+        indexed_terms = False
+        frequent_han = None
         params: list[Any] = []
 
         def literal_pattern(value: str) -> str:
@@ -962,91 +1003,63 @@ class Database:
                         )
                     )"""
                 )
-                params.extend([like, literal_pattern(path), like, like])
+                where[-1] = f"({where[-1]} OR e.id IN (SELECT entry_id FROM ai_current WHERE summary LIKE ? ESCAPE '!'))"
+                params.extend([like, literal_pattern(path), like, like, like])
             else:
                 tokens = list(dict.fromkeys(normalize_query_tokens(term)))
                 if len(tokens) > 64:
                     raise ValueError("搜索关键词过多，请减少到 64 个以内")
-                with self.connect() as conn:
-                    all_tag_rows = conn.execute("SELECT id, name FROM tags").fetchall()
-                tag_py_cache = [
-                    (int(r["id"]), to_pinyin_full(r["name"]), to_pinyin_abbr(r["name"]))
-                    for r in all_tag_rows
-                ]
+                tag_py_cache = []
+                if any(t.isascii() and t.isalnum() for t in tokens):
+                    with self.read_snapshot() as conn:
+                        tag_py_cache = [
+                            (int(r["id"]), to_pinyin_full(r["name"]), to_pinyin_abbr(r["name"]))
+                            for r in conn.execute("SELECT id, name FROM tags")
+                        ]
                 for tok in tokens:
                     like = literal_pattern(tok)
-                    is_pinyin_candidate = tok.isascii() and tok.isalnum()
-                    use_fts = self._fts5_enabled and len(tok) >= 3 and "\x00" not in tok
-                    if is_pinyin_candidate:
-                        matched_tag_ids = [
-                            tid
-                            for tid, t_full, t_abbr in tag_py_cache
-                            if tok in t_full or tok in t_abbr
-                        ]
-                        tag_py_clause = ""
-                        tag_py_params: list[Any] = []
-                        if matched_tag_ids:
-                            t_ph = ",".join("?" for _ in matched_tag_ids)
-                            tag_py_clause = (
-                                f" OR EXISTS (SELECT 1 FROM entry_tags et_py "
-                                f"WHERE et_py.entry_id = e.id AND et_py.tag_id IN ({t_ph}))"
-                            )
-                            tag_py_params = matched_tag_ids
-                        if use_fts:
-                            where.append(
-                                f"""(
-                                    e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)
-                                    OR EXISTS (
-                                        SELECT 1 FROM entry_tags et2
-                                        JOIN tags t2 ON t2.id = et2.tag_id
-                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
-                                    ){tag_py_clause}
-                                )"""
-                            )
-                            params.extend([_fts5_phrase(tok), like, *tag_py_params])
-                        else:
-                            py_like = literal_pattern(tok)
-                            where.append(
-                                f"""(
-                                    e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
-                                    OR e.note LIKE ? ESCAPE '!'
-                                    OR e.pinyin_full LIKE ? ESCAPE '!'
-                                    OR e.pinyin_abbr LIKE ? ESCAPE '!'
-                                    OR EXISTS (
-                                        SELECT 1 FROM entry_tags et2
-                                        JOIN tags t2 ON t2.id = et2.tag_id
-                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
-                                    ){tag_py_clause}
-                                )"""
-                            )
-                            params.extend([like, like, like, py_like, py_like, like, *tag_py_params])
+                    pinyin = tok.isascii() and tok.isalnum()
+                    tag_ids = [tid for tid, full, abbr in tag_py_cache if tok in full or tok in abbr] if pinyin else []
+                    tag_clause = "name LIKE ? ESCAPE '!'"
+                    if tag_ids:
+                        tag_clause += " OR id IN (SELECT value FROM json_each(?))"
+                    # Resolve secondary matches once per term instead of probing tags for every entry.
+                    secondary = (
+                        "SELECT entry_id FROM entry_tags WHERE tag_id IN "
+                        f"(SELECT id FROM tags WHERE {tag_clause}) "
+                        "UNION ALL SELECT entry_id FROM ai_current WHERE summary LIKE ? ESCAPE '!'"
+                    )
+                    if self._fts5_enabled and len(tok) >= 3 and "\x00" not in tok:
+                        indexed_terms = True
+                        match = _fts5_phrase(tok)
+                        if not pinyin:
+                            match = "{name rel_path note} : " + match
+                        where.append("e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ? "
+                                     f"UNION ALL {secondary})")
+                        params.append(match)
+                    elif self._han_enabled and han_search.PAIR.fullmatch(tok):
+                        indexed_terms = True
+                        where.append(f"e.id IN ({han_search.MATCH} UNION ALL {secondary})")
+                        params.extend([tok] * 4)
                     else:
-                        if use_fts:
-                            fts_cols = "{name rel_path note} : " + _fts5_phrase(tok)
-                            where.append(
-                                """(
-                                    e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)
-                                    OR EXISTS (
-                                        SELECT 1 FROM entry_tags et2
-                                        JOIN tags t2 ON t2.id = et2.tag_id
-                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
-                                    )
-                                )"""
-                            )
-                            params.extend([fts_cols, like])
-                        else:
-                            where.append(
-                                """(
-                                    e.name LIKE ? ESCAPE '!' OR e.rel_path LIKE ? ESCAPE '!'
-                                    OR e.note LIKE ? ESCAPE '!'
-                                    OR EXISTS (
-                                        SELECT 1 FROM entry_tags et2
-                                        JOIN tags t2 ON t2.id = et2.tag_id
-                                        WHERE et2.entry_id = e.id AND t2.name LIKE ? ESCAPE '!'
-                                    )
-                                )"""
-                            )
-                            params.extend([like, like, like, like])
+                        columns = ["name", "rel_path", "note"]
+                        if pinyin:
+                            columns.extend(["pinyin_full", "pinyin_abbr"])
+                        plain = " OR ".join(f"e.{col} LIKE ? ESCAPE '!'" for col in columns)
+                        where.append(f"({plain} OR e.id IN ({secondary}))")
+                        params.extend([like] * len(columns))
+                    params.append(like)
+                    if tag_ids:
+                        params.append(json.dumps(tag_ids))
+                    params.append(like)
+                    if indexed_terms and len(tokens) == 1 and re.fullmatch(r"[一-鿿]+", tok):
+                        # A common literal Han term can be checked directly while walking
+                        # the ordered page. Keep identical tag/summary and scope filters.
+                        frequent_han = (
+                            len(where) - 1, len(params),
+                            "(instr(e.name, ?) OR instr(e.rel_path, ?) OR instr(e.note, ?) "
+                            f"OR e.id IN ({secondary}))", [tok, tok, tok, like, like],
+                        )
 
         if category:
             where.append("e.category = ?")
@@ -1155,24 +1168,39 @@ class Database:
         sort_columns = {
             "mtime": "e.mtime",
             "size": "e.size",
-            "name": "LOWER(e.name)",
+            "name": "e.name COLLATE NOCASE",
             "category": "e.category",
         }
         col = sort_columns.get(sort_by, "e.mtime")
         direction = "ASC" if sort_dir.lower() == "asc" else "DESC"
+        # SQLite can otherwise walk the whole mtime index even for one FTS hit.
+        source = "active_entries e"
+        if indexed_terms:
+            source = "entries e NOT INDEXED"
+            where.append("e.missing_since IS NULL")
         where_sql = " AND ".join(where)
 
-        with self.connect() as conn:
+        with self.read_snapshot() as conn:
             total_row = conn.execute(
-                f"SELECT COUNT(*) AS cnt FROM active_entries e JOIN mounts m ON m.id = e.mount_id WHERE {where_sql}",
+                f"SELECT COUNT(*) AS cnt FROM {source} JOIN mounts m ON m.id = e.mount_id WHERE {where_sql}",
                 params,
             ).fetchone()
             total = int(total_row["cnt"]) if total_row else 0
+            if limit == 0 or offset >= total:
+                return [], total
+            # Common searches benefit from the ordered indexes and early LIMIT.
+            if indexed_terms and total > 2000 and 0 < limit <= 500:
+                source = "active_entries e"
+                if frequent_han and col == "e.mtime" and offset + limit <= 1000:
+                    position, used, clause, values = frequent_han
+                    where[position] = clause
+                    where_sql = " AND ".join(where)
+                    params = values + params[used:]
 
             rows = conn.execute(
                 f"""
                 SELECT e.*, m.name AS mount_name, m.path AS mount_path
-                FROM active_entries e
+                FROM {source}
                 JOIN mounts m ON m.id = e.mount_id
                 WHERE {where_sql}
                 ORDER BY {col} {direction}, e.id DESC
@@ -1294,7 +1322,7 @@ class Database:
         for r in rows:
             d = dict(r)
             d["rules"] = json.loads(d.pop("rules_json") or "{}")
-            _, cnt = self.query_entries(rules=d["rules"], limit=1, offset=0)
+            _, cnt = self.query_entries(rules=d["rules"], limit=0, offset=0)
             d["count"] = cnt
             collections.append(d)
         return collections
@@ -1326,7 +1354,7 @@ class Database:
         self.log_activity("collection_created", f"新建智能合集「{name.strip()}」")
         col = self.get_collection(int(cid))
         assert col is not None
-        _, cnt = self.query_entries(rules=col["rules"], limit=1, offset=0)
+        _, cnt = self.query_entries(rules=col["rules"], limit=0, offset=0)
         col["count"] = cnt
         return col
 
@@ -1351,7 +1379,7 @@ class Database:
                 )
         col = self.get_collection(collection_id)
         if col:
-            _, cnt = self.query_entries(rules=col["rules"], limit=1, offset=0)
+            _, cnt = self.query_entries(rules=col["rules"], limit=0, offset=0)
             col["count"] = cnt
         return col
 
