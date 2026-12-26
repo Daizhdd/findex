@@ -217,6 +217,14 @@ export function FileArtwork({ entry, small = false }: { entry: EntryItem; small?
 }
 
 // Keep the extension readable even when a very long stem is elided.
+export function HitExcerpt({ entry }: { entry: EntryItem }) {
+  const hit = entry.search_hit
+  if (!hit) return null
+  return <span className={styles.excerpt} title={hit.before + hit.match + hit.after}>
+    <strong>{hit.scope}</strong> {hit.before}<mark>{hit.match}</mark>{hit.after}
+  </span>
+}
+
 export function FileName({ entry }: { entry: EntryItem }) {
   const ext = entry.ext && entry.name.toLowerCase().endsWith(entry.ext.toLowerCase())
     && entry.name.length > entry.ext.length ? entry.name.slice(-entry.ext.length) : ''
@@ -231,6 +239,7 @@ export function FileName({ entry }: { entry: EntryItem }) {
       <span className={styles.path} title={entry.path}>
         {entry.mount_name}{parent && ` / ${parent}`}
       </span>
+      <HitExcerpt entry={entry} />
     </span>
   )
 }

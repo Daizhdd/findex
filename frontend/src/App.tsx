@@ -1,10 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { FolderOpen, FolderPlus, LoaderCircle, SearchX, ShieldCheck, Sparkles, Star, Undo2, X } from 'lucide-react'
-import { api, type BatchReceipt } from './api'
+import { api, entryScope, request, type BatchReceipt } from './api'
 import { useEntries } from './useEntries'
 import { useMultiSelect } from './hooks/useMultiSelect'
 import { useAgentEvents } from './hooks/useAgentEvents'
-import { AgentWorkbenchModal } from './components/AgentWorkbenchModal'
 import type { AgentProposal } from './components/agentTypes'
 import { BatchActionBar, type BatchTagMode } from './components/BatchActionBar'
 import { CollectionModal } from './components/CollectionModal'
@@ -22,10 +21,15 @@ import { QuickLookModal } from './components/QuickLookModal'
 import { ScanJobBanner } from './components/ScanJobBanner'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
+import type { Saved, SearchState } from './components/searchState'
 import type { EntryItem, NavSection, OverviewData, SmartCollection } from './types'
 import { CATEGORY_STYLE, formatBytes } from './utils'
 
+const AgentWorkbenchModal = lazy(() => import('./components/AgentWorkbenchModal').then(m => ({ default: m.AgentWorkbenchModal })))
 const AssistantModal = lazy(() => import('./components/AssistantModal').then(m => ({ default: m.AssistantModal })))
+const SearchTools = lazy(() => import('./components/SearchTools').then(m => ({default:m.SearchTools})))
+const NoteDialog = lazy(() => import('./components/SearchTools').then(m => ({default:m.NoteDialog})))
+type MatchRow = {id:number; name:string; path:string; starred:number}
 
 // Save cosmetic preferences only. Paths, selections and search terms stay in memory.
 function usePreference<T extends string>(key: string, allowed: readonly T[], fallback: T) {
@@ -79,6 +83,12 @@ export default function App() {
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState<EntryFilters>({})
   const [showFilters, setShowFilters] = useState(false)
+  const [toolsTab,setToolsTab] = useState<'find'|'saved'|'index'|null>(null)
+  const [saved,setSaved] = useState<Saved[]>([])
+  const [noteIds,setNoteIds] = useState<number[]|null>(null)
+  const [crossPage,setCrossPage] = useState<MatchRow[]|null>(null)
+  const [selecting,setSelecting] = useState(false)
+  const selectionRequest = useRef<AbortController | null>(null)
   const filtered = Object.keys(filters).length > 0
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [viewMode, setViewMode] = usePreference('findex-view', ['grid', 'list'], 'grid')
@@ -173,7 +183,56 @@ export default function App() {
   const health = activeNav.type === 'health'
 
   const orderedIds = useMemo(() => entries.map((e) => e.id), [entries])
-  const multiSelect = useMultiSelect(orderedIds)
+  const multiSelect = useMultiSelect(orderedIds, {pruneOnChange:!crossPage})
+  useEffect(()=>{
+    const controller = new AbortController()
+    request<Saved[]>('/api/search/saved',{signal:controller.signal}).then(setSaved).catch(()=>{})
+    return ()=>controller.abort()
+  },[])
+  function applySearch(s:SearchState) {
+    setSearch(s.search);setDebouncedSearch(s.search);setFilters(s.filters);setActiveNav(s.nav)
+    setSortBy(s.sortBy);setSortDir(s.sortDir);setToolsTab(null);setMobileNav(false);refresh()
+  }
+  const selectionRows = useMemo(()=>{
+    if (!crossPage) return entries
+    const visible = new Set(orderedIds)
+    return [...entries,...crossPage.filter(row=>!visible.has(row.id))]
+  },[entries,crossPage,orderedIds])
+  useEffect(()=>{
+    if (!multiSelect.selectedCount) {
+      selectionRequest.current?.abort()
+      setSelecting(false)
+      setCrossPage(null)
+    }
+  },[multiSelect.selectedCount])
+  useLayoutEffect(()=>{
+    setCrossPage(null)
+    setSelecting(false)
+    return ()=>selectionRequest.current?.abort()
+  },[queryKey,indexVersion])
+
+  async function selectMatches(){
+    selectionRequest.current?.abort()
+    const controller = new AbortController()
+    selectionRequest.current=controller
+    setSelecting(true)
+    try {
+      const result = await request<{items:MatchRow[];total:number}>('/api/entries/selection',{
+        method:'POST', signal:controller.signal,
+        body:JSON.stringify({...entryScope(activeNav,debouncedSearch,filters),sort_by:sortBy,sort_dir:sortDir})
+      })
+      if (controller.signal.aborted) return
+      if (result.total!==totalEntries || entries.some((row,i)=>row.id!==result.items[i]?.id)) {
+        refresh(); notify('匹配结果已变化，请刷新后重新选择'); return
+      }
+      setCrossPage(result.items)
+      multiSelect.setSelectedIds(new Set(result.items.map(row=>row.id)))
+    } catch(e) {
+      if (!controller.signal.aborted) notify(e instanceof Error ? e.message : '选择失败')
+    } finally {
+      if (!controller.signal.aborted) setSelecting(false)
+    }
+  }
 
   const selectedEntriesSummary = useMemo(() => {
     if (multiSelect.selectedCount === 0) {
@@ -181,7 +240,7 @@ export default function App() {
     }
     let starredCount = 0
     let matchedCount = 0
-    for (const e of entries) {
+    for (const e of selectionRows) {
       if (multiSelect.selectedIds.has(e.id)) {
         matchedCount += 1
         if (e.starred) starredCount += 1
@@ -191,7 +250,7 @@ export default function App() {
       allStarred: matchedCount > 0 && starredCount === matchedCount,
       someStarred: starredCount > 0,
     }
-  }, [entries, multiSelect.selectedCount, multiSelect.selectedIds])
+  }, [selectionRows, multiSelect.selectedCount, multiSelect.selectedIds])
 
   useEffect(() => {
     if (listContainer.current) listContainer.current.scrollTop = 0
@@ -444,7 +503,7 @@ export default function App() {
   }
 
   const copyPaths = useCallback(async () => {
-    const paths = entries.filter((entry) => multiSelect.selectedIds.has(entry.id))
+    const paths = selectionRows.filter((entry) => multiSelect.selectedIds.has(entry.id))
     if (!paths.length) return
     try {
       await navigator.clipboard.writeText(paths.map((entry) => `"${entry.path}"`).join('\r\n'))
@@ -452,7 +511,7 @@ export default function App() {
     } catch {
       notify('无法复制路径，请检查浏览器的剪贴板权限')
     }
-  }, [entries, multiSelect.selectedIds, notify])
+  }, [selectionRows, multiSelect.selectedIds, notify])
 
   const handleItemClick = useCallback(
     (entry: EntryItem, e: MouseEvent) => {
@@ -502,22 +561,24 @@ export default function App() {
     async (ids: number[], starred: boolean) => {
       const idSet = new Set(ids)
       const res = await api.batchStar(ids, starred)
+      if (crossPage) multiSelect.clearSelection()
       showReceipt(starred ? '批量收藏' : '批量取消收藏', ids.length, res)
       setSelectedEntry((prev) => (prev && idSet.has(prev.id) ? { ...prev, starred } : prev))
       setQuickLookEntry((prev) => (prev && idSet.has(prev.id) ? { ...prev, starred } : prev))
       await refreshAll()
     },
-    [showReceipt, refreshAll],
+    [showReceipt, refreshAll, crossPage, multiSelect.clearSelection],
   )
 
   const handleBatchTags = useCallback(
     async (ids: number[], tagIds: number[], mode: BatchTagMode) => {
       const res = await api.batchTags(ids, tagIds, mode)
+      if (crossPage) multiSelect.clearSelection()
       const label = mode === 'add' ? '批量追加标签' : mode === 'remove' ? '批量移除标签' : '批量覆盖标签'
       showReceipt(label, ids.length, res)
       await refreshAll()
     },
-    [showReceipt, refreshAll],
+    [showReceipt, refreshAll, crossPage, multiSelect.clearSelection],
   )
 
   const handleCreateTagInline = useCallback(
@@ -545,7 +606,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -667,6 +728,9 @@ export default function App() {
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {sidebarOpen && (
         <Sidebar
+          saved={saved}
+          onApplySearch={applySearch}
+          onManageSearch={()=>{setMobileNav(false);setToolsTab('saved')}}
           key={narrow ? 'mobile' : 'desktop'}
           overview={overview}
           activeNav={activeNav}
@@ -697,6 +761,7 @@ export default function App() {
           subtitle={headerMeta.subtitle}
           search={search}
           onSearchChange={setSearch}
+          onOpenSearchTools={()=>setToolsTab('find')}
           filtered={filtered}
           onOpenFilters={() => setShowFilters(true)}
           viewMode={viewMode}
@@ -804,12 +869,14 @@ export default function App() {
                 </h2>
                 <p className="text-[13px] text-[var(--ink-secondary)]">
                   {filtered ? '试试放宽筛选条件，或移除部分条件。'
+                    : /^正文[:：]/.test(debouncedSearch) ? '请确认该目录已建立正文索引，或尝试更短的关键词。'
                     : searching ? '试试更短的文件名、路径、标签或备注。'
                     : activeNav.type === 'starred' ? '点亮文件旁的星标，就能在这里快速找到它。'
                     : activeNav.type === 'all' || activeNav.type === 'mount'
                       ? '确认文件夹中有可读取的文件，然后重新扫描。' : '没有符合当前条件的内容。'}
                 </p>
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  {searching && <button className="shell-button" onClick={()=>setToolsTab('index')}>管理正文索引</button>}
                   {filtered && <button className="shell-button primary" onClick={() => setShowFilters(true)}>调整筛选</button>}
                   {debouncedSearch.trim() && <button className={filtered ? 'shell-button' : 'shell-button primary'} onClick={() => setSearch('')}>清空关键词</button>}
                   {!searching && activeCollection && (
@@ -878,7 +945,7 @@ export default function App() {
           {selectedEntry && (
             <DetailDrawer
               key={selectedEntry.id}
-              covered={Boolean(quickLookEntry) || showAgent || !!aiIds}
+              covered={Boolean(quickLookEntry) || showAgent || !!aiIds || !!toolsTab || !!noteIds}
               onAnalyze={() => setAiIds([selectedEntry.id])}
               entry={selectedEntry}
               allTags={overview?.tags || []}
@@ -927,11 +994,21 @@ export default function App() {
       )}
 
       {/* Modals */}
+      <Suspense fallback={null}>
+        {toolsTab && overview && <SearchTools initial={toolsTab} data={overview}
+          state={{nav:activeNav,search,filters,sortBy,sortDir}}
+          onClose={()=>setToolsTab(null)}
+          onSaved={setSaved}
+          onApply={applySearch}/>}
+        {noteIds && <NoteDialog ids={noteIds} onClose={()=>setNoteIds(null)} onDone={result=>{
+          showReceipt('批量备注',noteIds.length,result);setNoteIds(null);multiSelect.clearSelection();void refreshAll()
+        }}/>}
+      </Suspense>
       {aiIds && <Suspense fallback={<div role="status" className="fixed inset-0 grid place-items-center">正在打开智能整理…</div>}>
         <AssistantModal ids={aiIds} entries={health ? (selectedEntry ? [selectedEntry] : []) : entries}
           mounts={overview?.mounts ?? []} onClose={() => { setAiIds(null); queueAgentRefresh(true, true) }} />
       </Suspense>}
-      {showAgent && (
+      {showAgent && <Suspense fallback={<div role="status" className="fixed inset-0 grid place-items-center">正在打开操作台…</div>}>
         <AgentWorkbenchModal
           connection={connection}
           revision={revision}
@@ -949,7 +1026,7 @@ export default function App() {
           onNotify={notify}
           toast={toast}
         />
-      )}
+      </Suspense>}
 
       {showFilters && (
         <EntryFilterDialog
@@ -1030,9 +1107,13 @@ export default function App() {
       {/* Floating Batch Action Bar */}
       {!health && (
         <BatchActionBar
+          onNotes={setNoteIds}
+          onSelectMatches={selectMatches}
+          totalMatches={totalEntries}
+          selectedVisible={orderedIds.filter(id=>multiSelect.selectedIds.has(id)).length}
           onAnalyze={setAiIds}
           selectedIds={multiSelect.selectedList}
-          isBusy={undoing}
+          isBusy={undoing || selecting || busy}
           selectedCount={multiSelect.selectedCount}
           totalVisibleCount={entries.length}
           allTags={overview?.tags || []}

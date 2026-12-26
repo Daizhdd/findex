@@ -40,6 +40,8 @@ from .config import (
     WHOLE_DRIVE_IGNORE_DIRS,
 )
 from .db import Database
+from .document_jobs import DocumentJobs
+from .search_tools import router as search_router
 from .discovery import discover_local_sources
 from .local_access import INTERNAL_TOKEN_HEADER, LocalAccessMiddleware
 from .models import (
@@ -86,6 +88,7 @@ def create_app(
     scan_jobs = ScanJobManager(db=db, watcher=watcher)
     event_hub = AgentEventHub()
     assistant = Assistant(db, event_hub)
+    documents = DocumentJobs(db, event_hub)
     internal_token = generate_internal_token()
     effective_runtime_url = runtime_url or os.environ.get("FINDEX_RUNTIME_URL") or None
     runtime_data_dir = db.db_path.parent if db_path is not None else DATA_DIR
@@ -110,18 +113,20 @@ def create_app(
                 clear_runtime_info(data_dir=runtime_data_dir, pid=os.getpid())
             scan_jobs.shutdown()
             assistant.shutdown()
+            documents.shutdown()
             if enable_watcher:
                 watcher.stop()
 
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.1.0",
+        version="1.2.0",
         lifespan=lifespan,
     )
 
     app.add_middleware(LocalAccessMiddleware, internal_token=internal_token)
     app.include_router(ai_router(assistant))
+    app.include_router(search_router(db, documents))
 
     app.state.db = db
     app.state.watcher = watcher
@@ -279,7 +284,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="智能合集不存在")
             rules = col["rules"]
         try:
-            items, total = db.query_entries(rules=rules, **params.model_dump(exclude={"collection_id"}))
+            items, total = db.query_entries(rules=rules, with_hits=True, **params.model_dump(exclude={"collection_id"}))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"items": items, "total": total, "limit": params.limit, "offset": params.offset}

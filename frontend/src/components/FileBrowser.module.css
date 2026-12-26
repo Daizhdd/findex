@@ -48,6 +48,19 @@
   line-height: 18px;
   color: var(--ink-secondary);
 }
+.excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  margin-top: 5px;
+}
+.excerpt strong { color: var(--forest); font-weight: 600; }
+.excerpt mark { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 
 .stats, .tags, .tag, .foot {
   display: flex;

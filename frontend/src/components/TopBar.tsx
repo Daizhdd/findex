@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, Bot, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid, Sparkles,
+  ArrowDown, ArrowUp, Bot, Bookmark, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid, Sparkles,
   List, Moon, PanelLeft, RefreshCw, Search, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
 import type { AgentConnection } from './agentTypes'
+import './agentWorkbench.css'
 
 interface TopBarProps {
   title: string
@@ -11,6 +12,7 @@ interface TopBarProps {
   search: string
   filtered: boolean
   onOpenFilters: () => void
+  onOpenSearchTools: () => void
   onSearchChange: (val: string) => void
   viewMode: 'grid' | 'list'
   onViewModeChange: (mode: 'grid' | 'list') => void
@@ -37,7 +39,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
-  title, subtitle, search, onSearchChange, filtered, onOpenFilters, viewMode, onViewModeChange,
+  title, subtitle, search, onSearchChange, filtered, onOpenFilters, onOpenSearchTools, viewMode, onViewModeChange,
   sortBy, sortDir, onSortChange, theme, onToggleTheme, onScanAll, scanning,
   onOpenMountModal, onOpenMirrorModal, health, hasMounts,
   onOpenAgent, onOpenAI, agentConnection, pendingProposals,
@@ -119,7 +121,10 @@ export function TopBar({
 
         {showFileControls ? (
           <div className="flex h-9 min-w-0 max-w-[480px] flex-1 items-center gap-2 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-3 pr-1 transition-[box-shadow,border-color] focus-within:border-[var(--accent)] focus-within:ring-[3px] focus-within:ring-[var(--accent-ring)] max-sm:h-[38px]">
-            <Search size={16} className="shrink-0 text-[var(--ink-muted)]" />
+            <button type="button" className="flex shrink-0 cursor-pointer items-center text-[var(--ink-muted)] hover:text-[var(--accent)]"
+              aria-label="搜索范围与正文索引" title="搜索范围、常用搜索与正文索引" aria-haspopup="dialog" onClick={onOpenSearchTools}>
+              <Search size={16} /><ChevronDown size={12} />
+            </button>
             <input
               ref={inputRef}
               type="text"
@@ -198,22 +203,22 @@ export function TopBar({
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
               <span className="sm:hidden">{themeLabel}</span>
             </button>
+            <button className="shell-button" onClick={() => perform(onOpenAI)} aria-haspopup="dialog" title="智能整理" aria-label="智能整理">
+              <Sparkles size={17} className="text-[var(--forest)]" />
+              <span className="sm:max-[1280px]:hidden">智能整理</span>
+            </button>
+            <button className="shell-button agent-entry" onClick={() => perform(onOpenAgent)} aria-haspopup="dialog"
+              aria-label={`Agent / MCP${pendingProposals ? `，${pendingProposals} 个待审批提案` : ''}`}
+              title={`Agent / MCP · ${agentConnection === 'connected' ? '实时同步中' : agentConnection === 'connecting' ? '正在连接' : '正在重连'}`}>
+              <span className="relative">
+                <Bot size={18} />
+                {agentConnection === 'connected' && <span className="agent-online" />}
+              </span>
+              <span className="sm:max-[1120px]:hidden">Agent / MCP</span>
+              {pendingProposals > 0 && <span className="agent-count">{pendingProposals > 99 ? '99+' : pendingProposals}</span>}
+            </button>
           </div>
         </div>
-        <button className="shell-button" onClick={onOpenAI} aria-haspopup="dialog" title="智能整理" aria-label="智能整理">
-          <Sparkles size={17} className="text-[var(--forest)]" />
-          <span className="max-[1280px]:hidden">智能整理</span>
-        </button>
-        <button className="shell-button agent-entry" onClick={onOpenAgent} aria-haspopup="dialog"
-          aria-label={`Agent / MCP${pendingProposals ? `，${pendingProposals} 个待审批提案` : ''}`}
-          title={`Agent / MCP · ${agentConnection === 'connected' ? '实时同步中' : agentConnection === 'connecting' ? '正在连接' : '正在重连'}`}>
-          <span className="relative">
-            <Bot size={18} />
-            {agentConnection === 'connected' && <span className="agent-online" />}
-          </span>
-          <span className="max-[1120px]:hidden">Agent / MCP</span>
-          {pendingProposals > 0 && <span className="agent-count">{pendingProposals > 99 ? '99+' : pendingProposals}</span>}
-        </button>
         <button className="shell-button primary max-[460px]:w-[38px]"
           onClick={onOpenMountModal} title="挂载目录" aria-label="挂载目录">
           <FolderPlus size={17} className="shrink-0" />
@@ -236,6 +241,9 @@ export function TopBar({
 
           {showFileControls && (
             <div className="flex shrink-0 items-center gap-3 max-sm:gap-1">
+              <button className="shell-button" onClick={onOpenSearchTools} aria-label="搜索工具" title="保存搜索或启用正文索引">
+                <Bookmark size={15} /><span className="max-[1100px]:hidden">搜索工具</span>
+              </button>
               <div className="flex items-center gap-0.5">
                 <div className="relative">
                   <select

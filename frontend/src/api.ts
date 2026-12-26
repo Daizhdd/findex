@@ -90,7 +90,7 @@ export const api = {
       }
     })
     // Keep long searches and Explorer path lists out of request URLs.
-    if (qs.get('q')?.startsWith('"') || qs.toString().length > 1800) {
+    if (/^(?:"|(?:正文|备注|摘要|标签|文件名)[:：])/.test(qs.get('q') ?? '') || qs.toString().length > 1800) {
       return request<EntryPage>('/api/entries/search', {
         method: 'POST', body: JSON.stringify(params), signal,
       })
