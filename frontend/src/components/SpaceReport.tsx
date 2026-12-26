@@ -70,6 +70,7 @@ export interface SpaceReportData {
 type MetricMode = 'bytes' | 'count'
 
 interface SpaceReportProps {
+  onMissing: () => void
   revision: string | null
   onApply: (state: SearchState) => void
   onMount: () => void
@@ -94,7 +95,7 @@ function shortMonthLabel(ym: string, index: number, list: SpaceBucket[]): string
   return `${Number(month)}月`
 }
 
-export function SpaceReport({ revision, onApply, onMount }: SpaceReportProps) {
+export function SpaceReport({ revision, onApply, onMount, onMissing }: SpaceReportProps) {
   const [data, setData] = useState<SpaceReportData | null>(null)
   const [loadedAt, setLoadedAt] = useState<number>(0)
   const [loading, setLoading] = useState(true)
@@ -276,11 +277,12 @@ export function SpaceReport({ revision, onApply, onMount }: SpaceReportProps) {
         >
           <AlertCircle size={15} className="shrink-0" />
           <span>
-            另有 <strong className="font-mono-num">{data.missing.amount.toLocaleString()}</strong> 项档案在最近同步中未在磁盘找到（不计入活跃空间），
+            最近同步时有 <strong className="font-mono-num">{data.missing.amount.toLocaleString()}</strong> 项未再收录，不计入活跃空间。
             {data.missing.annotated > 0
-              ? `其中 ${data.missing.annotated.toLocaleString()} 项因含星标、备注或手工标签已永久保留保护。`
-              : '未批注条目将在 30 天后自动清理。'}
+              ? `其中 ${data.missing.annotated.toLocaleString()} 项保留有星标、备注或非自动标签。`
+              : '未批注条目在失联 30 天后随完整同步清理。'}
           </span>
+          <button className="ml-auto underline underline-offset-2" onClick={onMissing}>查看失联档案</button>
         </div>
       )}
 

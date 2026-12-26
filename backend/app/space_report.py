@@ -207,7 +207,7 @@ def space_report(db, today: date | None = None) -> dict[str, Any]:
                 COALESCE(SUM(
                     starred OR note <> '' OR EXISTS(
                         SELECT 1 FROM entry_tags et
-                        WHERE et.entry_id = e.id AND et.source = 'manual'
+                        WHERE et.entry_id = e.id AND et.source <> 'auto'
                     )
                 ), 0) AS annotated
             FROM entries e

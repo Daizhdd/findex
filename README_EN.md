@@ -260,6 +260,12 @@ findex/
 
 ---
 
+## v1.7 · Missing records and annotation recovery
+
+Open **空间分析 → 查看失联档案** or the menu for a mounted folder. Search old paths, tags and notes for entries no longer included after a complete scan. Matches are suggested by file size and quick fingerprint. Files above 64 KiB must also share a modification time, and middle bytes are not compared. Empty files and folded projects are excluded.
+
+Review the target before applying. Only the selected file is checked on disk. Existing notes and the old record are preserved. The latest batch can be undone within 60 seconds. This recovers index annotations, not deleted file contents. Back up annotations before removing a mount.
+
 ## v1.6 · Portable annotations
 
 Choose **备份与迁移** to download a plain-text `.findexpack` containing selected stars, notes and tag assignments. On the other machine, mount and scan the corresponding folder, choose **从备份恢复**, and review the proposed changes. Use **目录间迁移** for two folders already mounted on the same computer.

@@ -30,9 +30,6 @@ def check(root):
     shutil.copytree(source, dest)
     (dest / "周会纪要.md").unlink()
     (dest / "一期验收.md").write_text("改过的验收要求", encoding="utf8")
-    before = {
-        p: p.stat().st_mtime_ns for folder in (source, dest) for p in folder.iterdir()
-    }
     app = create_app(enable_watcher=False)
     db = app.state.db
     src = db.create_mount(str(source))["id"]
@@ -45,6 +42,14 @@ def check(root):
     db.batch_update_tags(ids, [db.create_tag("待跟进")["id"]])
     target = db.query_entries(mount_id=dst, q="预算清单")[0][0]["id"]
     db.update_entry(target, note="优先保留")
+    # Simulate a move between two test mounts outside the app.
+    (source / "周会纪要.md").rename(dest / "周五会议记录.md")
+    for mid in (src, dst):
+        scan_mount(db, mid)
+    moved = db.query_entries(mount_id=dst, q="周五会议记录")[0][0]["id"]
+    before = {
+        p: p.stat().st_mtime_ns for folder in (source, dest) for p in folder.iterdir()
+    }
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     server = uvicorn.Server(
@@ -93,6 +98,27 @@ def check(root):
             button("撤销").click()
             expect(button("撤销")).to_have_count(0)
             assert db.query_entries(mount_id=dst, starred=True)[1] == 0
+            button("空间分析").click()
+            button("查看失联档案").click()
+            page.get_by_label("搜索失联档案").fill("待跟进")
+            button("查看记录").click()
+            button("核对并补充").click()
+            button("确认补充").wait_for()
+            snap("missing-plan")
+            assert not db.get_entry(moved)["starred"]
+            page.set_viewport_size({"width": 390, "height": 800})
+            snap("missing-phone")
+            assert page.locator(".mr-content").evaluate(
+                "n=>n.scrollWidth<=n.clientWidth+1"
+            )
+            button("确认补充").click()
+            button("撤销").wait_for()
+            expect(page.locator("main [data-file-primary]")).to_have_count(1)
+            assert db.get_entry(moved)["note"] == "周五前复核"
+            button("撤销").click()
+            expect(button("撤销")).to_have_count(0)
+            assert not db.get_entry(moved)["note"]
+            page.set_viewport_size({"width": 1280, "height": 850})
             button("管理旧电脑资料").click()
             button("备份整理记录").click()
             button("目录间迁移").click()
@@ -115,7 +141,7 @@ def check(root):
             for p in folder.iterdir()
         }
         print(
-            "PASS backup download, upload, conflict preview, restore, undo, direct merge, 390px, original timestamps"
+            "PASS backup, upload, conflict preview, restore, recover missing, undo, direct merge, 390px, original timestamps"
         )
     finally:
         server.should_exit = True

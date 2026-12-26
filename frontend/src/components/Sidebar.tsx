@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, ArchiveRestore, Bookmark, ChartPie, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
+  Activity, ArchiveRestore, Bookmark, ChartPie, ChevronDown, Copy, Ellipsis, FileSearch, Folder, FolderPlus, Folders, Library,
   Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData, SmartCollection } from '../types'
@@ -10,6 +10,7 @@ import { scopeLabel, unpack, type Saved, type SearchState } from './searchState'
 import { formatSyncModeShort, MountSyncModeControl, type SyncMode } from './MountSyncModeControl'
 
 interface SidebarProps {
+  onMissing: (mid:number)=>void
   onTransfer: (mid?:number)=>void
   onManageTags: () => void
   saved: Saved[]
@@ -64,6 +65,7 @@ function sameNav(a: NavSection, b: NavSection) {
 }
 
 export function Sidebar({
+  onMissing,
   onTransfer,
   onManageTags,
   saved, onApplySearch, onManageSearch,
@@ -236,6 +238,9 @@ export function Sidebar({
                 </button>
                 <button className="nav-row" disabled={!m.enabled} onClick={()=>{setActionFor(null);onTransfer(m.id)}}>
                   <ArchiveRestore size={14}/>备份整理记录
+                </button>
+                <button className="nav-row" disabled={!m.enabled} onClick={()=>{setActionFor(null);onMissing(m.id)}}>
+                  <FileSearch size={14}/>查看失联档案
                 </button>
                 <button className="nav-row text-[var(--crimson)]" disabled={scanning}
                   onClick={() => onDeleteMount(m.id, m.name)}>

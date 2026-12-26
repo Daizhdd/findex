@@ -291,7 +291,8 @@ def _plan(conn, mid, archive, raw):
     )
 
 
-def _write(conn, changes):
+def write_annotations(conn, changes):
+    """Apply pre-validated, additive fields in the caller's undo transaction."""
     now = time.time()
     for eid, (row, star, note, tags) in changes.items():
         if star:
@@ -373,7 +374,7 @@ def router(db, hub):
             summary, changes, signature = _plan(conn, mid, archive, raw)
             if signature != preview[2] or list(changes) != preview[3]:
                 raise HTTPException(409, "整理记录包或目标档案已变化，请重新预览")
-            _write(conn, changes)
+            write_annotations(conn, changes)
         message = f"已恢复 {len(changes)} 项整理记录"
         db.log_activity("annotations_restored", message)
         hub.publish(

@@ -624,7 +624,7 @@ class Database:
                     DELETE FROM entries
                     WHERE mount_id = ? AND missing_since < ? AND starred = 0 AND note = ''
                     AND NOT EXISTS (
-                        SELECT 1 FROM entry_tags WHERE entry_id = entries.id AND source = 'manual'
+                        SELECT 1 FROM entry_tags WHERE entry_id = entries.id AND source <> 'auto'
                     )
                     """, (mount_id, now - 30 * 86400),
                 )

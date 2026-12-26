@@ -31,6 +31,7 @@ const TagLibrary = lazy(() => import('./components/TagLibrary').then(m => ({defa
 const InventoryModal = lazy(() => import('./components/InventoryModal').then(m => ({default:m.InventoryModal})))
 const SpaceReport = lazy(() => import('./components/SpaceReport').then(m => ({default:m.SpaceReport})))
 const TransferModal = lazy(() => import('./components/TransferModal').then(m => ({default:m.TransferModal})))
+const MissingModal = lazy(() => import('./components/MissingModal').then(m => ({default:m.MissingModal})))
 const AssistantModal = lazy(() => import('./components/AssistantModal').then(m => ({ default: m.AssistantModal })))
 const SearchTools = lazy(() => import('./components/SearchTools').then(m => ({default:m.SearchTools})))
 const NoteDialog = lazy(() => import('./components/SearchTools').then(m => ({default:m.NoteDialog})))
@@ -92,6 +93,7 @@ export default function App() {
   const [saved,setSaved] = useState<Saved[]>([])
   const [showTags,setShowTags] = useState(false)
   const [transfer,setTransfer]=useState<{mid?:number}|null>(null)
+  const [missing,setMissing]=useState<{mid?:number}|null>(null)
   const [tagUndo,setTagUndo] = useState<TagUndo|null>(null)
   const [inventory,setInventory] = useState<{state:SearchState;total:number;selected:number[];label:string}|null>(null)
   const [noteIds,setNoteIds] = useState<number[]|null>(null)
@@ -615,7 +617,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !transfer && !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !missing && !transfer && !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -738,6 +740,7 @@ export default function App() {
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {sidebarOpen && (
         <Sidebar
+          onMissing={mid=>{setMobileNav(false);setMissing({mid})}}
           onTransfer={mid=>{setMobileNav(false);setTransfer({mid})}}
           onManageTags={()=>{setMobileNav(false);setShowTags(true)}}
           saved={saved}
@@ -868,6 +871,7 @@ export default function App() {
             ) : activeNav.type === 'space' ? (
               <Suspense fallback={<Loading label="正在汇总索引" />}>
                 <SpaceReport
+                  onMissing={()=>setMissing({})}
                   revision={`${indexVersion ?? ''}:${reportRefresh}`}
                   onApply={applySearch}
                   onMount={addMount}
@@ -1020,6 +1024,14 @@ export default function App() {
 
       {/* Modals */}
       <Suspense fallback={null}>
+        {missing && overview && <MissingModal mounts={overview.mounts} initialId={missing.mid} onClose={()=>setMissing(null)}
+          onDone={(path,receipt)=>{
+            setMissing(null)
+            if(receipt) showReceipt('补充失联档案记录',1,receipt)
+            applySearch({nav:{type:'all'},search:'"'+path+'"',filters:{},sortBy:'mtime',sortDir:'desc'})
+            multiSelect.clearSelection()
+            void fetchOverview()
+          }}/>}
         {transfer && overview && <TransferModal mounts={overview.mounts} initialId={transfer.mid}
           currentId={activeNav.type==='mount'?activeNav.mountId:undefined}
           onClose={()=>setTransfer(null)}
