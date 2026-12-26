@@ -47,6 +47,7 @@ from .inventory import router as inventory_router
 from .text_preview import preview_text
 from .space_report import space_report
 from .annotation_transfer import router as transfer_router
+from .missing_records import router as missing_router
 from .discovery import discover_local_sources
 from .local_access import INTERNAL_TOKEN_HEADER, LocalAccessMiddleware
 from .models import (
@@ -125,7 +126,7 @@ def create_app(
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.6.0",
+        version="1.7.0",
         lifespan=lifespan,
     )
 
@@ -135,6 +136,7 @@ def create_app(
     app.include_router(tag_router(db, event_hub))
     app.include_router(inventory_router(db))
     app.include_router(transfer_router(db, event_hub))
+    app.include_router(missing_router(db, event_hub))
 
     app.state.db = db
     app.state.watcher = watcher
