@@ -10,6 +10,7 @@ import { scopeLabel, unpack, type Saved, type SearchState } from './searchState'
 import { formatSyncModeShort, MountSyncModeControl, type SyncMode } from './MountSyncModeControl'
 
 interface SidebarProps {
+  onManageTags: () => void
   saved: Saved[]
   onApplySearch: (state: SearchState) => void
   onManageSearch: () => void
@@ -62,6 +63,7 @@ function sameNav(a: NavSection, b: NavSection) {
 }
 
 export function Sidebar({
+  onManageTags,
   saved, onApplySearch, onManageSearch,
   overview, activeNav, onSelectNav, onOpenMountModal, onOpenDiscoveryModal, onOpenCollectionModal,
   onScanMount, onUpdateMountSync, onDeleteMount, onDeleteCollection, scanningMountId, isScanningAll, onDismiss,
@@ -277,8 +279,8 @@ export function Sidebar({
           )}
         </Group>
 
-        {tags.length > 0 && (
-          <Group title="标签">
+          <Group title="标签" action={<button className="shell-icon size-7" title="标签管理" aria-label="标签管理" onClick={onManageTags}><Pencil size={15}/></button>}>
+            {!tags.length && <button className="nav-row" onClick={onManageTags}><Plus size={14}/>新建标签</button>}
             <div className="flex flex-wrap gap-1.5 px-2 pt-1">
               {tags.map((tag) => (
                 <button
@@ -295,7 +297,6 @@ export function Sidebar({
               ))}
             </div>
           </Group>
-        )}
       </nav>
 
       <div className="flex h-10 shrink-0 items-center gap-2.5 border-t border-[var(--border-subtle)] px-5 text-[12px] text-[var(--ink-secondary)]">

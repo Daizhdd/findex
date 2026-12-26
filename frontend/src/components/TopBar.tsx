@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, Bot, Bookmark, ChevronDown, Ellipsis, FolderOutput, FolderPlus, LayoutGrid, Sparkles,
+  ArrowDown, ArrowUp, Bot, Bookmark, ChevronDown, Ellipsis, FileSpreadsheet, FolderOutput, FolderPlus, LayoutGrid, Sparkles,
   List, Moon, PanelLeft, RefreshCw, Search, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
 import type { AgentConnection } from './agentTypes'
@@ -13,6 +13,7 @@ interface TopBarProps {
   filtered: boolean
   onOpenFilters: () => void
   onOpenSearchTools: () => void
+  onInventory: () => void
   onSearchChange: (val: string) => void
   viewMode: 'grid' | 'list'
   onViewModeChange: (mode: 'grid' | 'list') => void
@@ -42,7 +43,7 @@ export function TopBar({
   title, subtitle, search, onSearchChange, filtered, onOpenFilters, onOpenSearchTools, viewMode, onViewModeChange,
   sortBy, sortDir, onSortChange, theme, onToggleTheme, onScanAll, scanning,
   onOpenMountModal, onOpenMirrorModal, health, hasMounts,
-  onOpenAgent, onOpenAI, agentConnection, pendingProposals,
+  onOpenAgent, onOpenAI, onInventory, agentConnection, pendingProposals,
   narrow, sidebarOpen, onToggleSidebar, shortcutsEnabled, busy,
 }: TopBarProps) {
   const showFileControls = hasMounts && !health
@@ -241,6 +242,9 @@ export function TopBar({
 
           {showFileControls && (
             <div className="flex shrink-0 items-center gap-3 max-sm:gap-1">
+              <button className="shell-button max-sm:px-1" disabled={busy} onClick={onInventory} aria-label="导出档案清单" title="导出全部匹配或选中项为 CSV">
+                <FileSpreadsheet size={16}/><span className="max-[1150px]:hidden">导出清单</span>
+              </button>
               <button className="shell-button" onClick={onOpenSearchTools} aria-label="搜索工具" title="保存搜索或启用正文索引">
                 <Bookmark size={15} /><span className="max-[1100px]:hidden">搜索工具</span>
               </button>

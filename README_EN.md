@@ -260,6 +260,12 @@ findex/
 
 ---
 
+## v1.3 · Tag management and CSV inventories
+
+Use the pencil next to Tags to create, rename, recolor or merge tags and remove unused ones. Preview affected links, collections and saved scopes. The last edit, merge or removal can be undone for 60 seconds if related records are unchanged. Automatic scanner rules follow renamed and merged tags.
+
+Use **导出清单** next to the sort controls to download a UTF-8 CSV for all matches (up to 100,000) or selected items (up to 5,000). Exports are capped at 64 MiB. Absolute paths, notes and summaries are opt-in. Document excerpts are excluded.
+
 ## v1.2 · Local document search and cross-page selection
 
 Open **搜索工具 → 正文索引** to opt in per folder. Search with `正文:"release notes"` for a phrase or `正文:release notes` for both words. Matches appear in context. Other prefixes cover filenames (`文件名:`), notes (`备注:`), tags (`标签:`) and summaries (`摘要:`). Save a search to reopen its scope, filters and sort order from the sidebar.

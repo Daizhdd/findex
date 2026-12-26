@@ -42,6 +42,8 @@ from .config import (
 from .db import Database
 from .document_jobs import DocumentJobs
 from .search_tools import router as search_router
+from .tag_library import router as tag_router
+from .inventory import router as inventory_router
 from .discovery import discover_local_sources
 from .local_access import INTERNAL_TOKEN_HEADER, LocalAccessMiddleware
 from .models import (
@@ -120,13 +122,15 @@ def create_app(
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.2.0",
+        version="1.3.0",
         lifespan=lifespan,
     )
 
     app.add_middleware(LocalAccessMiddleware, internal_token=internal_token)
     app.include_router(ai_router(assistant))
     app.include_router(search_router(db, documents))
+    app.include_router(tag_router(db, event_hub))
+    app.include_router(inventory_router(db))
 
     app.state.db = db
     app.state.watcher = watcher
@@ -480,13 +484,9 @@ def create_app(
 
     @app.post("/api/tags")
     def api_create_tag(body: TagCreate) -> dict[str, Any]:
+        if not body.name.strip():
+            raise HTTPException(400, "标签名称不能为空")
         return db.create_tag(body.name, body.color)
-
-    @app.delete("/api/tags/{tag_id}")
-    def api_delete_tag(tag_id: int) -> dict[str, Any]:
-        if not db.delete_tag(tag_id):
-            raise HTTPException(status_code=404, detail="标签不存在")
-        return {"ok": True}
 
     # ---------- Smart Collections ----------
     @app.get("/api/collections")
