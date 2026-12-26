@@ -1,6 +1,6 @@
 # AGENTS.md — 拾序 · Findex 项目记忆与开发约定
 
-> 更新日期：2026-12-23（当前主分支版本：`v1.0.0`）
+> 更新日期：2026-12-26（当前主分支版本：`v1.7.0`）
 > 本文件供跨端/跨会话 Agent（反重力客户端、T3 Code 等）快速接续上下文，记录架构决策、硬约束、已验证避坑经验与阶段进度。
 
 ---
@@ -15,7 +15,7 @@
 
 ---
 
-## 2. 当前阶段与已交付成果（截至 v0.3.0）
+## 2. 当前阶段与已交付成果（截至 v1.7.0）
 
 | 版本 / PR | 核心交付 |
 | :--- | :--- |
@@ -27,32 +27,40 @@
 | **PR #9** | 中英文 `README.md` / `README_EN.md` 结构化重构与 GitHub Topics 完善 |
 | **PR #10** | 「一键收纳本机资料」向导（自动探测常用个人目录与非系统固定数据盘、父子重叠检测、27 项全盘降噪与敏感目录黑名单）、后台异步批量扫描引擎与顶部实时进度条（支持安全取消） |
 | **PR #11 / v0.3.0** | SQLite FTS5 Trigram 全文检索加速（含 3 条触发器自动同步与 5 条复合覆盖索引、旧库自动重建）+ 挂载目录三模式同步开关（`realtime` / `interval` / `manual`，数据盘默认每 30 分钟定时同步） |
-| **v1.0.0** | **Findex MCP Agent 零侵入操作台**：零依赖标准 JSON-RPC 2.0 over stdio MCP Server（`Findex.exe --mcp` / `python -m app.mcp_server`）、19 个 L1/L2/L3 分级安全工具、桌面端回环 Token + SSE 实时联动、L3 人类审批提案箱（字段级冲突保护 + 文件身份校验 + 一键回滚）、前端三 Tab 操作台与一键复制客户端配置、200 文件基准测试靶场生成器（`scripts/create_mcp_benchmark_vault.py`） |
+| **PR #14 / v1.0.0** | **Findex MCP Agent 零侵入操作台**：零依赖标准 JSON-RPC 2.0 over stdio MCP Server（`Findex.exe --mcp` / `python -m app.mcp_server`）、19 个 L1/L2/L3 分级安全工具、桌面端回环 Token + SSE 实时联动、L3 人类审批提案箱（字段级冲突保护 + 文件身份校验 + 一键回滚）、前端三 Tab 操作台与一键复制客户端配置、200 文件基准测试靶场生成器（`scripts/create_mcp_benchmark_vault.py`） |
+| **PR #15 / v1.1.0** | **云端 API 智能整理 + Windows 托盘常驻 + 10 万级中文检索加速**：DeepSeek / OpenAI / 自定义兼容 API 摘要与自动打标、目录级隐私授权与脱敏预览、密钥加密、缓存复用与整批撤销；Windows 托盘常驻、单例防多开、可选登录自启；汉字双字（Bigram）索引与高频/低频查询自适应加速 |
+| **PR #16 / v1.2.0** | **本机正文检索、常用搜索与跨页批量整理**：按目录显式开启本机正文摘录（TXT/MD/CSV/TSV/DOCX/XLSX/PPTX/PDF），支持 `正文:` / `文件名:` / `标签:` / `备注:` / `摘要:` 字段语法与片段高亮；侧栏保存常用搜索；跨页全选匹配项（最多 5,000 项）与冲突校验的批量备注预览及 60 秒撤销 |
+| **PR #17 / v1.3.0** | **标签库管理与档案清单 CSV 导出**：标签新建/改名/改色/合并/删空及受影响合集/常用搜索预览、自动打标路由跟随改名合并、冲突保护 60 秒撤销；隐私默认关闭敏感字段的 UTF-8 CSV 档案清单导出（最高 10 万条） |
+| **PR #18 / v1.4.0** | **快览直达命中高亮与表格文本预览**：正文/关键词命中后按空格直接定位至文本/CSV/TSV/Office 首个匹配并支持 `Ctrl+F` 跳转；统一 UTF-8/GB18030/UTF-16/UTF-32 编码解码；CSV/TSV 表格与原文切换只读预览 |
+| **PR #19 / v1.5.0** | **空间分析（只读索引洞察）**：基于单一 SQLite 一致性快照零盘扫描生成占用报告，支持按空间/数量切换与 6 维交互图表（分类、挂载目录、体积分段、Top 12 扩展名、Top 10 一级目录、12 个月趋势与冷热分层），点击图表直达工作台对应筛选视图 |
+| **PR #20 / v1.6.0** | **整理记录备份与迁移（`.findexpack`）**：支持按目录导出/恢复星标、备注、标签记录包与挂载目录间直接迁移；恢复前预览匹配/变化/冲突项、保留目标已有备注、支持字段级选择与 60 秒撤销 |
+| **PR #21 / v1.7.0** | **失联档案查找与安全标记找回**：从空间分析或目录菜单浏览完整同步后失联的档案，按大小/快速指纹（>64 KiB 同时核对修改时间）列出已启用目录中的候选副本；由用户手动选定并只读核验后补充星标/标签/备注，不自动选副本，保留旧记录并支持 60 秒撤销 |
 
-- **当前验证基线**：14 个后端测试模块，**238 passed, 1 skipped**；前端 `tsc -b && vite build` 零报错；独立单文件 `Findex.exe`（25.53 MB）已通过脱离源码目录 `--smoke-test`、真机原生窗口 SSE 实时联动与 `--mcp` 管道端到端实测。
+- **当前验证基线**：22 个后端测试模块，**288 passed, 1 skipped**（Windows 目录符号链接权限跳过项）；前端 `tsc -b && vite build` 零报错（主包 ~489.7 KB < 500 KB，各弹窗与视图按需懒加载）；独立单文件 `dist/Findex.exe`（26.53 MB，v1.7.0）及便携包 `dist/Findex-v1.7.0-Windows.zip` 已通过脱离源码目录启动、托盘单例、旧库升级及 `--mcp --self-test`（`1.7.0`, 19 tools）端到端实测。
 - **下一阶段路线（Roadmap）**：
-  - [ ] X 账号 `@mofangEnthusias` 分屏视频发版宣传 + 5 大模型驱动 Findex MCP 性价比横评
-  - [ ] 系统托盘常驻、单例防多开与可选开机自启
-  - [ ] 内置可插拔 AI 智能摘要与自动打标（本地 Ollama / OpenAI 兼容接口，设计蓝图见 `docs/AI_ARCHITECTURE.md`）
+  - [x] 系统托盘常驻、单例防多开与可选开机自启（v1.1.0 已交付）
+  - [x] 内置可插拔 AI 智能摘要与自动打标（v1.1.0 已交付，默认云端 OpenAI/DeepSeek 兼容 API，支持自定义地址）
+  - [ ] 发布 GitHub Release（最新已发 Release 为 `v1.0.0`，`v1.1.0`–`v1.7.0` 已合入 `main` 且本地便携包已就绪，待确认后对外发版）
+  - [ ] X 账号 `@mofangEnthusias` 分屏视频发版宣传 + 5 大模型驱动 Findex MCP 性价比横评（评测工具与 24 秒三版视频已就绪，待真实云模型 API 实测）
 
 ---
 
 ## 3. 核心架构与关键文件
 
 ### 后端（`backend/`）
-- `desktop.py`：Windows 原生桌面窗口启动器（`pywebview` + Edge WebView2、DPI 感知、端口优先 `8765` 自动回退、`--smoke-test` 自检模式）。
+- `desktop.py` / `app/desktop_shell.py`：Windows 原生桌面窗口启动器（`pywebview` + Edge WebView2、DPI 感知、端口优先 `8765` 自动回退、托盘常驻、单例防多开、可选登录自启、`--smoke-test` 自检模式）。
 - `app/config.py`：冻结/源码双模式路径解析（`IS_FROZEN` / `BUNDLE_DIR` / `FRONTEND_DIST_DIR` / `DATA_DIR`）、默认忽略目录、27 项全盘降噪黑名单（`WHOLE_DRIVE_IGNORE_DIRS`）、敏感目录黑名单（`SENSITIVE_USER_IGNORE_DIRS`）。
-- `app/db.py`：SQLite Schema、幂等列迁移、`entries_fts`（FTS5 `trigram` 外部内容表 + 3 条原子同步触发器）、复合索引、筛选/搜索/智能合集查询构建器、批量操作撤销。
-- `app/discovery.py`：本机常用个人目录（Windows 优先读 `User Shell Folders`）与非系统固定数据盘探测，输出 `ready / mounted / covered / contains_mounted` 重叠分析。
-- `app/scan_jobs.py`：单任务串行后台异步收纳管理器（同批次父子去重、实时进度快照、可取消中断、409 并发互斥、应用退出优雅停机）。
-- `app/scanner.py`：零侵入只读扫描器、工程折叠、可选 `progress_cb` 节流回调与 `cancel_event` 安全取消（`ScanCancelledError`）、分段 SHA-256 查重。
-- `app/watcher.py`：支持 `realtime`（Watchdog 实时监听）、`interval`（后台周期增量同步）、`manual`（仅手动触发）三模式调度。
-- `app/office_preview.py` / `app/excel_formats.py` / `app/zip_preview.py` / `app/pinyin.py` / `app/batch_undo.py` / `app/actions.py` / `app/local_access.py`：只读快览、拼音检索、撤销（含星标/标签/备注）与安全本地动作。
+- `app/db.py` / `app/han_search.py`：SQLite Schema、幂等列迁移、`read_snapshot()` WAL 只读快照、`entries_fts`（FTS5 `trigram` 外部内容表 + 3 条原子同步触发器）、汉字双字（Bigram）索引、复合索引、筛选/搜索/智能合集查询构建器、批量操作撤销。
+- `app/ai/`（`extractor.py` / `providers.py` / `routes.py` / `schema.py` / `service.py`）：云端 OpenAI / DeepSeek / 自定义兼容 API 智能摘要与自动打标、目录授权与脱敏、DPAPI/加密存储、用量预估、缓存复用与整批撤销。
+- `app/content_search.py` / `app/document_jobs.py` / `app/search_tools.py`：本机正文摘录后台索引、字段限定检索语法、片段提取与常用搜索管理。
+- `app/tag_library.py` / `app/inventory.py` / `app/text_preview.py` / `app/space_report.py` / `app/annotation_transfer.py` / `app/missing_records.py`：标签库管理（含自动标签路由跟随与撤销）、隐私可控 CSV 档案清单、文本/CSV 只读预览与多编码解码、单快照空间分析报告、`.findexpack` 备份迁移与失联档案标记找回。
+- `app/discovery.py` / `app/scan_jobs.py` / `app/scanner.py` / `app/watcher.py`：本机资料探测、异步批量扫描（可取消）、零侵入增量只读扫描与工程折叠、`realtime` / `interval` / `manual` 三模式调度。
+- `app/office_preview.py` / `app/excel_formats.py` / `app/zip_preview.py` / `app/pinyin.py` / `app/batch_undo.py` / `app/actions.py` / `app/local_access.py`：只读快览、拼音检索、60 秒批量撤销（含星标/标签/备注）与安全本地动作。
 - `app/agent_service.py` / `app/mcp_server.py` / `app/runtime_state.py`：19 个 L1/L2/L3 MCP 工具、安全只读内容摘录、零依赖 stdio MCP 服务、回环 `runtime.json` 发现与 SSE `AgentEventHub`（契约见 `docs/MCP_ARCHITECTURE.md`）。
 
 ### 前端（`frontend/src/`）
 - `App.tsx` / `api.ts` / `types.ts` / `useEntries.ts` / `hooks/useAgentEvents.ts`：工作台主控、SSE 实时同步与防抖刷新、后台任务轮询、全局快捷键。
-- 核心新组件：`AgentWorkbenchModal.tsx`、`AgentProposalCard.tsx`、`DiscoveryModal.tsx`、`ScanJobBanner.tsx`、`MountSyncModeControl.tsx`、`CollectionModal.tsx`、`CollectionRulesEditor.tsx`、`collectionRulesModel.ts`、`OfficePreview.tsx`、`ZipPreview.tsx`、`HealthDuplicates.tsx`、`EntryFilters.tsx`。
+- 核心组件（大型弹窗与分析视图均按 `React.lazy` 拆包以保持主包 < 500 KB）：`AgentWorkbenchModal.tsx`、`AssistantModal.tsx`、`SpaceReport.tsx`、`TransferModal.tsx`、`MissingModal.tsx`、`SearchTools.tsx`、`TagLibrary.tsx`、`InventoryModal.tsx`、`TextPreview.tsx`、`OfficePreview.tsx`、`ZipPreview.tsx`、`DiscoveryModal.tsx`、`CollectionModal.tsx`、`HealthView.tsx`、`EntryFilters.tsx`。
 
 ### 桌面打包（`packaging/`）
 - `packaging/build_exe.ps1`：一键构建前端、生成 `findex.ico`、调用 PyInstaller 输出单文件便携 `dist/Findex.exe`。
@@ -84,6 +92,10 @@
    - `runtime.json` 必须纳入 `scanner.is_index_artifact` 排除并限制权限（Windows `icacls` 仅授予当前用户 `(F)` 完全控制，切忌只给 `(R,W)` 否则 `os.replace` / 退出删除会触发 `WinError 5`），内部回环 Token 仅在 `/api/agent/mcp-call` 放行，客户端须校验纯回环 URL 并禁用系统代理与 3xx 重定向。
    - MCP 写操作须带 `request_id` 持久化幂等；遇到超时/5xx 严禁静默降级重放本地 DB，仅只读工具或明确 `ConnectionRefusedError` 可安全降级。
    - L3 提案箱须校验文件身份 + 字段级前后快照，回滚时绝不覆盖后续人工修改的无关字段或已修改字段。
+7. **测试与快照一致性细节**：
+   - `TestClient` 测试必须使用 `base_url="http://127.0.0.1:8765"`（写请求同时带同源 `Origin`），否则会被 `LocalAccessMiddleware` 拦截返回 403。
+   - 只读聚合报表（如 `space_report.py`）和迁移/找回预览须统一走 `db.read_snapshot()`，确保多条 SQL 读同一 WAL 快照且不阻塞后台扫描。
+   - 失联档案与 `.findexpack` 恢复中，>64 KiB 文件以 `size + quick_hash + mtime` 核验并显式向用户说明首尾指纹局限，绝不在多副本场景自动猜测写入。
 
 ---
 
