@@ -1,0 +1,51 @@
+.fx-transfer > .fx-panel { max-width: 660px; max-height: min(780px, 93dvh); }
+.fx-transfer h2,.at-line,.at-tabs,.at-tabs button,.at-picker small,.at-destination,.at-tip,.at-fields label,.at-groups {display:flex;gap:8px;align-items:center}
+.at-tabs {gap:24px;padding-inline:22px;border-bottom:1px solid var(--border-subtle)}
+.at-tabs button {height:45px;cursor:pointer;color:var(--ink-secondary);border-bottom:2px solid transparent}
+.at-tabs button[aria-pressed=true]{color:var(--accent);font-weight:600;border-color:currentColor}
+.at-main {flex:1 1 auto;padding:22px}
+.at-main fieldset {min-width:0}
+.at-main h3 {font-size:16px;font-weight:600}
+.at-main p,.at-main small {display:block;font-size:12px;color:var(--ink-secondary);line-height:1.7}
+.at-main p {margin:5px 0 10px}
+.at-picker {display:block;margin-top:17px;font-weight:550}
+.at-picker select {display:block;width:100%;margin-top:6px;font-weight:400}
+.at-picker small {display:flex;font-weight:400;margin-top:5px;color:var(--ink-muted)}
+.at-picker span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.at-picker svg,.at-tip svg,.at-destination svg {flex:none}
+.at-fields,.at-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 10px}
+.at-fields label {padding:13px;border:1px solid var(--border-subtle);border-radius:10px;cursor:pointer}
+.at-fields label[data-on=true] {background:var(--accent-soft);color:var(--accent);border-color:var(--accent-ring)}
+.at-fields input {margin-left:auto;accent-color:var(--accent)}
+.at-tip,.at-destination {background:var(--forest-soft);color:var(--forest);padding:14px;border-radius:12px;gap:12px}
+.at-tip {align-items:start;margin-top:18px}
+.at-tip p {margin-bottom:0}
+.at-main .fx-error,.at-destination[role=status]{margin-top:12px}
+.at-file {width:100%;display:grid;gap:6px;justify-items:center;cursor:pointer;border:1px dashed var(--border-strong);padding:22px;background:var(--bg-canvas);border-radius:12px;margin-block:16px;color:var(--accent)}
+.at-file:hover {border-color:var(--accent)}
+.at-destination div {min-width:0}
+.at-line {justify-content:space-between;flex-wrap:wrap;margin:18px 0 8px}
+.at-metrics {margin-top:12px}
+.at-metrics div {display:grid;gap:2px;color:var(--ink-secondary);font-size:12px}
+.at-metrics strong {font-size:22px;color:var(--ink-primary);font-weight:600}
+.at-bar {display:flex;overflow:hidden;border-radius:4px;height:7px;margin-bottom:14px}
+.at-bar span {background:var(--forest)}
+.at-bar span:nth-child(2) {background:var(--border-strong)}
+.at-bar span:last-child {background:var(--amber)}
+.at-main .at-warning {color:var(--amber);background:var(--amber-soft);padding:9px 12px;border-radius:8px}
+.at-groups {flex-wrap:wrap;gap:4px;margin-block:12px 6px}
+.at-groups .fx-btn {font-size:12px;padding-inline:8px}
+.at-list {max-height:220px;overflow:auto;border-block:1px solid var(--border-subtle);margin-bottom:8px}
+.at-list > div {padding:9px 4px;border-bottom:1px solid var(--border-subtle)}
+.at-list > div:last-child {border:0}
+.at-list [data-status=conflict] small,.at-list [data-status=skipped] small {color:var(--amber)}
+@media(max-width:540px){
+ .at-tabs {gap:12px;padding-inline:12px;font-size:12px}
+ .at-tabs button {gap:4px}
+ .at-main {padding:15px}
+ .at-fields {gap:5px}
+ .at-fields label {padding:9px 6px;gap:3px;font-size:12px;flex-wrap:wrap}
+ .at-fields label svg {display:none}
+ .at-groups .fx-btn {padding-inline:5px}
+}
+@media(max-width:370px){.at-tabs svg{display:none}}

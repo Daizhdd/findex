@@ -30,6 +30,7 @@ const AgentWorkbenchModal = lazy(() => import('./components/AgentWorkbenchModal'
 const TagLibrary = lazy(() => import('./components/TagLibrary').then(m => ({default:m.TagLibrary})))
 const InventoryModal = lazy(() => import('./components/InventoryModal').then(m => ({default:m.InventoryModal})))
 const SpaceReport = lazy(() => import('./components/SpaceReport').then(m => ({default:m.SpaceReport})))
+const TransferModal = lazy(() => import('./components/TransferModal').then(m => ({default:m.TransferModal})))
 const AssistantModal = lazy(() => import('./components/AssistantModal').then(m => ({ default: m.AssistantModal })))
 const SearchTools = lazy(() => import('./components/SearchTools').then(m => ({default:m.SearchTools})))
 const NoteDialog = lazy(() => import('./components/SearchTools').then(m => ({default:m.NoteDialog})))
@@ -90,6 +91,7 @@ export default function App() {
   const [toolsTab,setToolsTab] = useState<'find'|'saved'|'index'|null>(null)
   const [saved,setSaved] = useState<Saved[]>([])
   const [showTags,setShowTags] = useState(false)
+  const [transfer,setTransfer]=useState<{mid?:number}|null>(null)
   const [tagUndo,setTagUndo] = useState<TagUndo|null>(null)
   const [inventory,setInventory] = useState<{state:SearchState;total:number;selected:number[];label:string}|null>(null)
   const [noteIds,setNoteIds] = useState<number[]|null>(null)
@@ -613,7 +615,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !transfer && !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -736,6 +738,7 @@ export default function App() {
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {sidebarOpen && (
         <Sidebar
+          onTransfer={mid=>{setMobileNav(false);setTransfer({mid})}}
           onManageTags={()=>{setMobileNav(false);setShowTags(true)}}
           saved={saved}
           onApplySearch={applySearch}
@@ -1017,6 +1020,16 @@ export default function App() {
 
       {/* Modals */}
       <Suspense fallback={null}>
+        {transfer && overview && <TransferModal mounts={overview.mounts} initialId={transfer.mid}
+          currentId={activeNav.type==='mount'?activeNav.mountId:undefined}
+          onClose={()=>setTransfer(null)}
+          onDone={(mid,receipt)=>{
+            setTransfer(null)
+            showReceipt('恢复整理记录',receipt.updated,receipt)
+            applySearch({nav:{type:'mount',mountId:mid},filters:{},search:'',sortBy:'mtime',sortDir:'desc'})
+            multiSelect.clearSelection()
+            void fetchOverview()
+          }}/>}
         {inventory && <InventoryModal {...inventory} onClose={()=>setInventory(null)}
           onDone={()=>{setInventory(null);notify('已生成 CSV 清单，请查看下载')}}/>}
         {showTags && <TagLibrary tags={overview?.tags ?? []} focus={activeNav.type==='tag'?activeNav.tagId:undefined}

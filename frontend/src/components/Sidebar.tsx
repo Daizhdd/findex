@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, Bookmark, ChartPie, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
+  Activity, ArchiveRestore, Bookmark, ChartPie, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
   Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData, SmartCollection } from '../types'
@@ -10,6 +10,7 @@ import { scopeLabel, unpack, type Saved, type SearchState } from './searchState'
 import { formatSyncModeShort, MountSyncModeControl, type SyncMode } from './MountSyncModeControl'
 
 interface SidebarProps {
+  onTransfer: (mid?:number)=>void
   onManageTags: () => void
   saved: Saved[]
   onApplySearch: (state: SearchState) => void
@@ -63,6 +64,7 @@ function sameNav(a: NavSection, b: NavSection) {
 }
 
 export function Sidebar({
+  onTransfer,
   onManageTags,
   saved, onApplySearch, onManageSearch,
   overview, activeNav, onSelectNav, onOpenMountModal, onOpenDiscoveryModal, onOpenCollectionModal,
@@ -158,6 +160,9 @@ export function Sidebar({
           {row({ type: 'starred' }, '星标收藏', <Star size={17} />, stats?.starred_count)}
           {row({ type: 'space' }, '空间分析', <ChartPie size={17} />)}
           {row({ type: 'health' }, '无损体检', <Activity size={17} />)}
+          {!!mounts.length && <button className="nav-row" onClick={()=>onTransfer()}>
+            <ArchiveRestore size={17}/>备份与迁移
+          </button>}
         </div>
 
         {!!saved.length && overview && <Group title="常用搜索" action={
@@ -228,6 +233,9 @@ export function Sidebar({
                 </div>
                 <button className="nav-row" onClick={() => onScanMount(m.id)} disabled={scanning || !m.enabled}>
                   <RefreshCw size={14} />重新扫描
+                </button>
+                <button className="nav-row" disabled={!m.enabled} onClick={()=>{setActionFor(null);onTransfer(m.id)}}>
+                  <ArchiveRestore size={14}/>备份整理记录
                 </button>
                 <button className="nav-row text-[var(--crimson)]" disabled={scanning}
                   onClick={() => onDeleteMount(m.id, m.name)}>
