@@ -260,6 +260,13 @@ findex/
 
 ---
 
+## v1.5 · Space Insights (Read-Only Index Analytics)
+
+Open **空间分析** from the sidebar to inspect storage usage from a single consistent SQLite read snapshot—zero disk scanning and zero file mutation:
+
+- **Dual Metric Toggle**: Switch instantly between **storage bytes** and **item count** across summary KPIs (active files & folded projects, ≥100 MB large items, untagged items, starred items, plus missing-entry protection notice).
+- **Interactive Drill-Down Charts**: Explore stacked **category breakdown**, **per-mount usage**, **6-tier size buckets**, **Top 12 file extensions**, **Top 10 top-level folders**, **12-month modification trend**, and **age/cold-data tiers**. Clicking any card, bar, or month opens the exact filtered file list with matching counts.
+
 ## v1.4 · QuickLook matches
 
 Open a document search result with Space. Text, CSV/TSV and Office previews locate the first matching term in the preview. PDFs show the indexed excerpt above the viewer. Use Ctrl+F to find text and Enter / Shift+Enter to step between matches.

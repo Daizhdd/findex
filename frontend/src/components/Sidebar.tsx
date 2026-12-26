@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, Bookmark, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
+  Activity, Bookmark, ChartPie, ChevronDown, Copy, Ellipsis, Folder, FolderPlus, Folders, Library,
   Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData, SmartCollection } from '../types'
@@ -156,6 +156,7 @@ export function Sidebar({
         <div className="space-y-0.5">
           {row({ type: 'all' }, '全部档案', <Library size={17} />, stats?.total_entries)}
           {row({ type: 'starred' }, '星标收藏', <Star size={17} />, stats?.starred_count)}
+          {row({ type: 'space' }, '空间分析', <ChartPie size={17} />)}
           {row({ type: 'health' }, '无损体检', <Activity size={17} />)}
         </div>
 
