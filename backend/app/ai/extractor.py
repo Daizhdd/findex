@@ -5,7 +5,8 @@ import json
 import re
 
 from ..actions import ensure_entry_safe_path
-from ..agent_service import _decode_text_safe, read_entry_preview_text
+from ..agent_service import read_entry_preview_text
+from ..text_preview import decode_prefix
 from ..config import TEXT_PREVIEW_EXTS
 from ..scanner import _file_key, is_index_artifact
 from .providers import Profile, VERSION
@@ -24,13 +25,27 @@ PRIVATE = re.compile(
 def read_text(path):
     with path.open("rb") as f:
         raw = f.read(12288)
+        tail = b""
         if len(raw) == 12288:
             end = f.seek(0, 2)
-            f.seek(max(12288, end - 4096))
-            raw += b"\n" + f.read(4096)
-    if b"\0" in raw:
+            if end <= 16384:
+                f.seek(12288)
+                raw += f.read(4096)
+            else:
+                f.seek(end - 4096)
+                tail = f.read(4096)
+    text, encoding = decode_prefix(raw, bool(tail))
+    if encoding == "binary":
         return ""
-    text = _decode_text_safe(raw)[0]
+    if tail:
+        if encoding in ("UTF-16", "UTF-32"):
+            bom = raw[:2 if encoding == "UTF-16" else 4]
+            tail_text = (bom + tail).decode(encoding, errors="replace")
+        elif b"\0" in tail:
+            return ""
+        else:
+            tail_text = tail.decode("gb18030" if encoding == "GB18030" else "utf-8", errors="replace")
+        text += "\n…\n" + tail_text
     if path.suffix.lower() in (".html", ".htm"):
         text = re.sub(r"<(script|style)\b[^>]*>.*?(?:</\1>|$)", "", text, flags=re.I | re.S)
         text = re.sub(r"<[^>]+>", " ", text)

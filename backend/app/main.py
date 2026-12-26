@@ -44,6 +44,7 @@ from .document_jobs import DocumentJobs
 from .search_tools import router as search_router
 from .tag_library import router as tag_router
 from .inventory import router as inventory_router
+from .text_preview import preview_text
 from .discovery import discover_local_sources
 from .local_access import INTERNAL_TOKEN_HEADER, LocalAccessMiddleware
 from .models import (
@@ -122,7 +123,7 @@ def create_app(
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.3.0",
+        version="1.4.0",
         lifespan=lifespan,
     )
 
@@ -442,16 +443,7 @@ def create_app(
             return office_preview(target)
         if ext in TEXT_PREVIEW_EXTS:
             try:
-                import codecs
-
-                limit = 64 * 1024
-                with target.open("rb") as stream:
-                    raw_bytes = stream.read(limit + 1)
-                truncated = len(raw_bytes) > limit
-                # Do not display a replacement character for a split UTF-8 character.
-                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-                text = decoder.decode(raw_bytes[:limit], final=not truncated)
-                return {"kind": "text", "content": text, "truncated": truncated}
+                return preview_text(target)
             except OSError as exc:
                 return {"kind": "none", "reason": str(exc)}
         return {"kind": "none", "reason": "二进制或专业格式，请点击「默认程序打开」查看"}

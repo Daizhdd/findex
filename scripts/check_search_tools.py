@@ -19,11 +19,14 @@ def check(root):
     os.environ["FINDEX_DATA_DIR"] = str(root / "data")
     from app.main import create_app
     from app.scanner import scan_mount
+    from create_mcp_benchmark_vault import _write_docx
 
     source = root / "项目档案"
     source.mkdir()
-    for i in range(206):
+    for i in range(204):
         (source / f"资料{i:03}.txt").write_text(f"第 {i} 期 · 海岸工程招标说明", encoding="utf8")
+    (source / "投标预算.csv").write_bytes('项目,申请部门,费用,进度\r\n海岸工程,设计部,01234,已审核\r\n技术评审,设计部,4000,待审批'.encode('gb18030'))
+    _write_docx(source/"验收.docx", "项目验收", ["本季度海岸工程已完成初步设计。"])
     (source / "另一份材料.md").write_text("年终考核", encoding="utf8")
     original = {p.name: p.stat().st_mtime_ns for p in source.iterdir()}
     app = create_app(enable_watcher=False)
@@ -101,6 +104,32 @@ def check(root):
             button("在建工程").click()
             expect(page.locator("main mark")).to_have_count(200)
             snap("hits")
+            files=page.locator("[data-file-primary]")
+            files.filter(has_text="投标预算").first.press("Space")
+            quick=page.get_by_role("dialog",name="快速预览：投标预算.csv")
+            expect(quick.locator("mark")).to_have_text("海岸工程")
+            expect(quick.get_by_role("status")).to_contain_text("A2")
+            expect(quick.get_by_role("table")).to_contain_text("01234")
+            page.keyboard.press("Control+f")
+            term=quick.get_by_label("查找预览文字")
+            expect(term).to_be_focused()
+            term.fill("设计部")
+            term.press("Enter")
+            expect(quick.get_by_role("status")).to_contain_text("B3")
+            snap("table")
+            term.press("Shift+Enter")
+            expect(quick.get_by_role("status")).to_contain_text("B2")
+            button("原文").click()
+            expect(quick.locator("mark")).to_have_text("设计部")
+            snap("text")
+            button("关闭预览").click()
+            files.filter(has_text="验收.docx").first.press("Space")
+            expect(page.locator(".fx-look mark")).to_have_text("海岸工程")
+            snap("office")
+            button("关闭预览").click()
+            files.filter(has_text=".txt").first.press("Space")
+            expect(page.locator(".fx-look mark")).to_have_text("海岸工程")
+            button("关闭预览").click()
             page.locator("[data-file-primary]").first.click(modifiers=["Control"])
             button("导出档案清单").click()
             page.get_by_role("checkbox",name="完整路径").check()

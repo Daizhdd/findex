@@ -25,12 +25,13 @@ from .models import (
 )
 from .office_preview import office_preview
 from .runtime_state import AgentEventHub
+from .text_preview import decode_prefix
 from .scanner import is_index_artifact, resolve_exact_duplicates
 from .zip_preview import zip_preview
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "findex"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 
 _PROJECT_MANIFEST_FILES = (
     "README.md",
@@ -83,7 +84,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "description": "复用 FTS5 全文/拼音索引与多维筛选（分类、扩展名、目录、标签、智能合集、大小、时间、有无备注/标签）检索本地文件与折叠工程。",
         "inputSchema": _schema(
             {
-                "q": {"type": "string", "description": "搜索关键词（支持文件名、中文拼音全拼/首字母、路径、备注、标签）"},
+                "q": {"type": "string", "description": "综合搜索文件名、拼音、路径、备注、标签和摘要。可用 文件名:、标签:、摘要:、备注: 或 正文: 前缀限定范围，正文仅匹配用户已手动建立的摘录索引。"},
                 "category": {"type": "string", "description": "分类过滤：document/image/video/audio/code/archive/design/project/other"},
                 "mount_id": {"type": "integer", "description": "按挂载目录 ID 过滤"},
                 "tag_id": {"type": "integer", "description": "按标签 ID 过滤"},
@@ -411,17 +412,6 @@ def _compact_entry(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _decode_text_safe(raw: bytes) -> tuple[str, bool]:
-    if b"\x00" in raw[:4096]:
-        return "", True
-    for enc in ("utf-8", "utf-8-sig", "gb18030"):
-        try:
-            return raw.decode(enc), False
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("utf-8", errors="replace"), False
-
-
 def _is_link_or_reparse(path: Path) -> bool:
     try:
         st = os.lstat(path)
@@ -476,8 +466,8 @@ def read_entry_preview_text(db: Database, entry_id: int, max_chars: int = 6000) 
                     try:
                         with safe_file.open("rb") as fh:
                             raw = fh.read(min(4096, budget * 2))
-                        text, is_bin = _decode_text_safe(raw)
-                        if not is_bin and text.strip():
+                        text, encoding = decode_prefix(raw, len(raw) == min(4096, budget * 2))
+                        if encoding != "binary" and text.strip():
                             snippet = text[: min(len(text), max(400, budget // 2))]
                             manifests[fname] = snippet
                             budget -= len(snippet)
@@ -562,8 +552,8 @@ def read_entry_preview_text(db: Database, entry_id: int, max_chars: int = 6000) 
             with target.open("rb") as fh:
                 raw = fh.read(read_limit + 1)
             truncated = len(raw) > read_limit
-            text, is_bin = _decode_text_safe(raw[:read_limit])
-            if is_bin:
+            text, encoding = decode_prefix(raw[:read_limit], truncated)
+            if encoding == "binary":
                 return {"entry": base_meta, "kind": "binary", "reason": "检测到二进制内容，已跳过正文读取"}
             if len(text) > max_chars:
                 text = text[:max_chars]

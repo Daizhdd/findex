@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import {
-  Code2, Eye, ExternalLink, File, Focus, Folder, Music, RefreshCw, ShieldCheck, Star, WrapText,
+  Code2, Eye, ExternalLink, File, Focus, Folder, Music, RefreshCw, ShieldCheck, Star,
   ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { ZipPreview } from './ZipPreview'
@@ -9,6 +9,8 @@ import type { EntryItem } from '../types'
 import { CATEGORY_STYLE, formatBytes, PROJECT_TYPE_LABELS } from '../utils'
 import { CategoryIcon } from './CategoryIcon'
 import { OfficePreview } from './OfficePreview'
+
+const TextPreview = lazy(() => import('./TextPreview').then(m => ({default:m.TextPreview})))
 
 export function FileMark({ entry }: { entry: EntryItem }) {
   const style = CATEGORY_STYLE[entry.category] || CATEGORY_STYLE.other
@@ -48,7 +50,7 @@ function PreviewContent({ entry, compact, onOpen, retry }: PreviewProps & { retr
   const preview = useEntryPreview(entry)
   const [failed, setFailed] = useState(false)
   const [render, setRender] = useState(false)
-  const [wrap, setWrap] = useState(true)
+  const initialQuery = !compact && entry.search_hit?.scope === '正文' ? entry.search_hit.match : ''
   const [zoom, setZoom] = useState<number | null>(null)
   const [dimensions, setDimensions] = useState<[number, number]>()
   const [fitScale, setFitScale] = useState(100)
@@ -64,14 +66,13 @@ function PreviewContent({ entry, compact, onOpen, retry }: PreviewProps & { retr
   )
 
   if (preview.kind === 'office' && preview.pages?.length) return (
-    <OfficePreview pages={preview.pages} truncated={preview.truncated} compact={compact} ext={entry.ext} />
+    <OfficePreview initialQuery={initialQuery} pages={preview.pages} truncated={preview.truncated} compact={compact} ext={entry.ext} />
   )
 
   if (preview.kind === 'text') return (
     <>
-      {!compact && (
+      {html && (
         <div className="fx-toolbar">
-          {html && (
             <div role="group" aria-label="HTML 显示方式" className="fx-options">
               <button type="button" aria-pressed={!render} className="fx-btn" onClick={() => setRender(false)}>
                 <Code2 size={15} />源码
@@ -80,12 +81,7 @@ function PreviewContent({ entry, compact, onOpen, retry }: PreviewProps & { retr
                 <Eye size={15} />静态预览
               </button>
             </div>
-          )}
-          <span className="fx-sub">{render ? '脚本已禁用' : html ? '' : '文本预览'}{preview.truncated && ' 仅显示前 64 KiB'}</span>
-          {!render && <button type="button" aria-pressed={wrap} aria-label="自动换行"
-            onClick={() => setWrap(!wrap)} className="fx-btn ml-auto" title="自动换行">
-            <WrapText size={15} /><span className="hidden sm:inline">自动换行</span>
-          </button>}
+          {render && <span className="fx-sub">脚本已禁用{preview.truncated && ' · 仅显示前 64 KiB'}</span>}
         </div>
       )}
       {render && html ? (
@@ -96,18 +92,15 @@ function PreviewContent({ entry, compact, onOpen, retry }: PreviewProps & { retr
           sandbox=""
           className="w-full min-h-0 flex-1 border-0 bg-white"
         />
-      ) : (
-        <div tabIndex={0} role="region" aria-label="文件内容"
-          className={compact ? 'max-h-48 overflow-auto p-3' : 'fx-scroll bg-[var(--bg-elevated)] p-4 sm:px-8 sm:py-6'}>
-          {preview.content ? (
-            <pre className={'m-0 font-mono-num leading-[1.8] [tab-size:4] ' +
-              (compact ? 'text-[12px] ' : 'text-[13.5px] ') +
-              (wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>{preview.content}</pre>
-          ) : <p className="fx-sub">文件为空</p>}
-          {preview.truncated && <p className="fx-sub mt-3 border-t border-[var(--border-subtle)] pt-3">
-            仅显示前 64 KiB，使用默认程序打开可查看完整内容。
-          </p>}
+      ) : compact ? (
+        <div tabIndex={0} role="region" aria-label="文件内容" className="max-h-48 overflow-auto p-3">
+          <pre className="m-0 font-mono-num leading-[1.8] [tab-size:4] text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]">{preview.content || '文件为空'}</pre>
+          {preview.truncated && <p className="fx-sub">仅显示前 64 KiB</p>}
         </div>
+      ) : (
+        <Suspense fallback={<p className="fx-sub p-4" role="status">正在打开文本…</p>}>
+          <TextPreview preview={preview} initialQuery={initialQuery} />
+        </Suspense>
       )}
     </>
   )
@@ -181,8 +174,14 @@ function PreviewContent({ entry, compact, onOpen, retry }: PreviewProps & { retr
         </div>
       </div>
     )
-    if (preview.kind === 'pdf') return <iframe src={preview.url} title={entry.name}
-      className={compact ? 'h-60 w-full border-0 bg-white' : 'min-h-0 w-full flex-1 border-0 bg-white'} />
+    if (preview.kind === 'pdf') return <>
+      {initialQuery && entry.search_hit && <div className="fx-toolbar">
+        <span className="fx-sub">正文匹配</span>
+        <span>{entry.search_hit.before}<mark>{initialQuery}</mark>{entry.search_hit.after}</span>
+      </div>}
+      <iframe src={preview.url} title={entry.name}
+        className={compact ? 'h-60 w-full border-0 bg-white' : 'min-h-0 w-full flex-1 border-0 bg-white'} />
+    </>
   }
 
   return (

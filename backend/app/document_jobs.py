@@ -7,7 +7,8 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from .actions import ensure_entry_safe_path
-from .agent_service import _decode_text_safe, read_entry_preview_text
+from .agent_service import read_entry_preview_text
+from .text_preview import LIMIT, decode_prefix
 from .ai.extractor import SENSITIVE
 from .scanner import _file_key, is_index_artifact
 
@@ -44,13 +45,10 @@ def read_document(db, eid: int):
         text = read_entry_preview_text(db, eid, MAX_CHARS).get("content", "")
     else:
         with path.open("rb") as stream:
-            data = stream.read(MAX_CHARS * 4)
-        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-            text = data.decode("utf-16", errors="replace")
-        else:
-            text, binary = _decode_text_safe(data)
-            if binary:
-                return "", "binary"
+            data = stream.read(LIMIT + 1)
+        text, encoding = decode_prefix(data[:LIMIT], len(data)>LIMIT)
+        if encoding == "binary":
+            return "", "binary"
     after = path.stat()
     if (after.st_size, after.st_mtime_ns, after.st_ino) != (st.st_size, st.st_mtime_ns, st.st_ino):
         return "", "changed"
