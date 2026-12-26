@@ -4,6 +4,7 @@ import type { OfficePage } from '../types'
 import { findOfficeText, type OfficeHit } from './officeSearch'
 
 interface Props {
+  initialQuery?: string
   pages: OfficePage[]
   ext: string
   compact?: boolean
@@ -63,8 +64,8 @@ function CopyExcerpt({ page }: { page: OfficePage }) {
   </button>
 }
 
-export function OfficePreview({ pages: source, ext, compact, truncated }: Props) {
-  const [raw, setRaw] = useState(false)
+export function OfficePreview({ pages: source, ext, compact, truncated, initialQuery='' }: Props) {
+  const [raw, setRaw] = useState(!!initialQuery && ext.toLowerCase()==='.xlsx')
   const formatted = useMemo(() => {
     if (!source.some(page => page.blocks.some(block => 'display' in block && block.display))) return null
     return source.map(page => ({
@@ -80,8 +81,8 @@ export function OfficePreview({ pages: source, ext, compact, truncated }: Props)
   // Search, copy and table rendering must agree on the selected representation.
   const pages = raw || !formatted ? source : formatted
   const [manualPage, setManualPage] = useState(0)
-  const [finding, setFinding] = useState(false)
-  const [query, setQuery] = useState('')
+  const [finding, setFinding] = useState(!!initialQuery)
+  const [query, setQuery] = useState(initialQuery)
   const [cursor, setCursor] = useState(0)
   const field = useRef<HTMLInputElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)

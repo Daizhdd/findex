@@ -260,6 +260,12 @@ findex/
 
 ---
 
+## v1.4 · QuickLook matches
+
+Open a document search result with Space. Text, CSV/TSV and Office previews locate the first matching term in the preview. PDFs show the indexed excerpt above the viewer. Use Ctrl+F to find text and Enter / Shift+Enter to step between matches.
+
+Text previews support UTF-8, GB18030 and BOM-marked UTF-16/32. CSV/TSV previews switch between raw text and a read-only table. Leading zeros, quoted values and multiline fields stay intact. The preview reads up to 64 KiB, and tables are limited to 300 rows, 40 columns and 6,000 populated field slots.
+
 ## v1.3 · Tag management and CSV inventories
 
 Use the pencil next to Tags to create, rename, recolor or merge tags and remove unused ones. Preview affected links, collections and saved scopes. The last edit, merge or removal can be undone for 60 seconds if related records are unchanged. Automatic scanner rules follow renamed and merged tags.

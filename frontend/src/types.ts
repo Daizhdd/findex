@@ -146,6 +146,8 @@ export interface OfficePage {
 }
 
 export interface EntryPreview {
+  encoding?: string
+  table?: { rows: string[][]; clipped: boolean; delimiter: string }
   kind: 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'office' | 'project' | 'none'
   pages?: OfficePage[]
   url?: string

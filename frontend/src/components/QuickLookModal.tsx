@@ -22,7 +22,7 @@ export function QuickLookModal({
 }: QuickLookModalProps) {
   const keys = (event: KeyboardEvent<HTMLDialogElement>) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
-      const search = event.currentTarget.querySelector<HTMLInputElement>('[data-zip-search]')
+      const search = event.currentTarget.querySelector<HTMLInputElement>('[data-zip-search], [data-text-search]')
       if (search) {
         event.preventDefault()
         search.focus()
