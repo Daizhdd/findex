@@ -1,6 +1,7 @@
 """Isolated browser acceptance check for scoped search and cross-page batches."""
 from __future__ import annotations
 
+import csv
 import os
 from pathlib import Path
 import socket
@@ -29,6 +30,10 @@ def check(root):
     db = app.state.db
     mid = db.create_mount(str(source))["id"]
     scan_mount(db, mid)
+    primary=db.create_tag("待校对")["id"]
+    other=db.create_tag("工程资料")["id"]
+    db.batch_update_tags([db.query_entries()[0][0]["id"]],[primary])
+    collection=db.create_collection("需校对","layers","",{"tag_names":["待校对"]})
     sock = socket.socket()
     sock.bind(("127.0.0.1",0))
     url = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -52,6 +57,32 @@ def check(root):
             page.on("dialog",lambda d:d.accept())
             page.goto(url)
             button=lambda name:page.get_by_role("button",name=name,exact=True)
+            button("标签管理").click()
+            library=page.get_by_role("dialog",name="标签管理")
+            library.get_by_label("标签名称",exact=True).fill("待签收")
+            button("预览影响").click()
+            expect(library.locator(".tl-preview")).to_contain_text("需校对")
+            snap("library")
+            button("确认修改").click()
+            button("撤销标签变更").wait_for()
+            assert db.get_collection(collection["id"])["rules"]["tag_names"]==["待签收"]
+            library.get_by_role("button",name="合并",exact=True).click()
+            library.get_by_label("目标标签").select_option(str(other))
+            button("预览影响").click()
+            button("确认合并").click()
+            expect(library.locator(".tl-edit h3")).to_have_text("工程资料")
+            button("撤销标签变更").click()
+            expect(library).to_contain_text("已恢复")
+            assert db.get_collection(collection["id"])["rules"]["tag_names"]==["待签收"]
+            button("关闭标签管理").click()
+            button("导出档案清单").click()
+            button("下载清单").wait_for()
+            snap("export")
+            with page.expect_download() as result:
+                button("下载清单").click()
+            with result.value.path().open(encoding="utf-8-sig",newline="") as f:
+                rows=list(csv.DictReader(f))
+                assert len(rows)==207 and "完整路径" not in rows[0] and "手工备注" not in rows[0]
             button("搜索工具").click()
             button("正文索引").click()
             button("建立索引").click()
@@ -71,6 +102,13 @@ def check(root):
             expect(page.locator("main mark")).to_have_count(200)
             snap("hits")
             page.locator("[data-file-primary]").first.click(modifiers=["Control"])
+            button("导出档案清单").click()
+            page.get_by_role("checkbox",name="完整路径").check()
+            with page.expect_download() as selected:
+                button("下载清单").click()
+            with selected.value.path().open(encoding="utf-8-sig",newline="") as f:
+                rows=list(csv.DictReader(f))
+                assert len(rows)==1 and Path(rows[0]["完整路径"]).parent==source
             button("全选全部 206 项").click()
             page.get_by_text("含未加载的 6 项",exact=True).wait_for()
             snap("selected")
@@ -104,10 +142,16 @@ def check(root):
             expect(button("智能整理")).to_be_visible()
             page.keyboard.press("Escape")
             assert page.locator("header").first.evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+            button("展开侧边栏").click()
+            button("标签管理").click()
+            expect(library).to_be_visible()
+            snap("mobile-tags")
+            assert page.locator(".tl-edit").evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+            button("关闭标签管理").click()
             assert not errors, errors
             browser.close()
         assert original=={p.name:p.stat().st_mtime_ns for p in source.iterdir()}
-        print("PASS local index, saved scopes, result highlights, 206 selections, notes, undo, clear, mobile")
+        print("PASS tags, merge, CSV scope, local index, saved scopes, result highlights, 206 selections, notes, undo, clear, mobile")
     finally:
         server.should_exit=True
         thread.join(timeout=5)

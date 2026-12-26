@@ -1,0 +1,31 @@
+.fx-tags > .fx-panel {max-width:760px;height:min(655px,92dvh)}
+.tl-columns {display:grid;grid-template-columns:220px minmax(0,1fr);min-height:0;flex:1}
+.tl-columns aside {background:var(--bg-canvas);border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;min-height:0}
+.tl-search {display:flex;gap:7px;align-items:center;margin:14px 12px 6px;padding:8px;border-radius:9px;border:1px solid var(--border-subtle);background:var(--bg-surface)}
+.tl-search input {min-width:0;flex:1;outline:none}
+.tl-search:focus-within {border-color:var(--accent)}
+.tl-list {padding:6px 10px 14px;overflow:auto}
+.tl-edit {min-width:0;padding:20px 24px;overflow:auto}
+.tl-edit h3 {font-size:18px;font-weight:600;margin-bottom:12px}
+.tl-tabs {display:flex;gap:6px;border-bottom:1px solid var(--border-subtle);padding-bottom:12px;margin-bottom:14px}
+.tl-edit label {display:block;margin-bottom:15px}
+.tl-columns p {font-size:12px;color:var(--ink-secondary);line-height:1.7;margin-top:6px}
+.tl-colors,.tl-sample,.tl-undo,.tl-preview b {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.tl-colors {margin:8px 0 14px}
+.tl-colors button {border-radius:50%;width:24px;height:24px;display:grid;place-items:center;color:white;cursor:pointer}
+.tl-colors button[aria-pressed=true]{outline:2px solid var(--border-strong);outline-offset:2px}
+.tl-colors input {width:28px;height:28px;cursor:pointer;border:1px dashed var(--border-strong);padding:2px;border-radius:50%;background:none}
+.tl-colors input::-webkit-color-swatch-wrapper {padding:0}
+.tl-colors input::-webkit-color-swatch {border:0;border-radius:50%}
+.tl-sample {width:fit-content;border-radius:7px;padding:5px 9px;background:var(--bg-canvas);border:1px solid var(--border-subtle)}
+.tl-preview,.tl-undo {background:var(--forest-soft);color:var(--forest);padding:12px 14px}
+.tl-preview {border-radius:12px;margin-top:14px}
+.tl-undo {justify-content:space-between;padding:7px 16px;font-size:12px}
+@media(max-width:610px){
+ .tl-columns {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .tl-columns aside {border:0;border-bottom:1px solid var(--border-subtle)}
+ .tl-list {display:flex;gap:5px;padding-bottom:9px}
+ .tl-list button.nav-row {width:auto;flex:none;max-width:165px}
+ .tl-edit {padding:15px}
+ .tl-search {margin:9px 12px 2px}
+}

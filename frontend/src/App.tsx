@@ -22,10 +22,13 @@ import { ScanJobBanner } from './components/ScanJobBanner'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import type { Saved, SearchState } from './components/searchState'
+import type { TagUndo } from './components/TagLibrary'
 import type { EntryItem, NavSection, OverviewData, SmartCollection } from './types'
 import { CATEGORY_STYLE, formatBytes } from './utils'
 
 const AgentWorkbenchModal = lazy(() => import('./components/AgentWorkbenchModal').then(m => ({ default: m.AgentWorkbenchModal })))
+const TagLibrary = lazy(() => import('./components/TagLibrary').then(m => ({default:m.TagLibrary})))
+const InventoryModal = lazy(() => import('./components/InventoryModal').then(m => ({default:m.InventoryModal})))
 const AssistantModal = lazy(() => import('./components/AssistantModal').then(m => ({ default: m.AssistantModal })))
 const SearchTools = lazy(() => import('./components/SearchTools').then(m => ({default:m.SearchTools})))
 const NoteDialog = lazy(() => import('./components/SearchTools').then(m => ({default:m.NoteDialog})))
@@ -85,6 +88,9 @@ export default function App() {
   const [showFilters, setShowFilters] = useState(false)
   const [toolsTab,setToolsTab] = useState<'find'|'saved'|'index'|null>(null)
   const [saved,setSaved] = useState<Saved[]>([])
+  const [showTags,setShowTags] = useState(false)
+  const [tagUndo,setTagUndo] = useState<TagUndo|null>(null)
+  const [inventory,setInventory] = useState<{state:SearchState;total:number;selected:number[];label:string}|null>(null)
   const [noteIds,setNoteIds] = useState<number[]|null>(null)
   const [crossPage,setCrossPage] = useState<MatchRow[]|null>(null)
   const [selecting,setSelecting] = useState(false)
@@ -606,7 +612,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -728,6 +734,7 @@ export default function App() {
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {sidebarOpen && (
         <Sidebar
+          onManageTags={()=>{setMobileNav(false);setShowTags(true)}}
           saved={saved}
           onApplySearch={applySearch}
           onManageSearch={()=>{setMobileNav(false);setToolsTab('saved')}}
@@ -762,6 +769,11 @@ export default function App() {
           search={search}
           onSearchChange={setSearch}
           onOpenSearchTools={()=>setToolsTab('find')}
+          onInventory={()=>{
+            if (!totalEntries) {notify('当前没有可导出的文件');return}
+            setInventory({state:{nav:activeNav,search:debouncedSearch,filters,sortBy,sortDir},total:totalEntries,
+              selected:multiSelect.selectedList,label:headerMeta.title})
+          }}
           filtered={filtered}
           onOpenFilters={() => setShowFilters(true)}
           viewMode={viewMode}
@@ -945,7 +957,7 @@ export default function App() {
           {selectedEntry && (
             <DetailDrawer
               key={selectedEntry.id}
-              covered={Boolean(quickLookEntry) || showAgent || !!aiIds || !!toolsTab || !!noteIds}
+              covered={Boolean(quickLookEntry) || showAgent || !!aiIds || !!toolsTab || !!noteIds || showTags || !!inventory}
               onAnalyze={() => setAiIds([selectedEntry.id])}
               entry={selectedEntry}
               allTags={overview?.tags || []}
@@ -995,6 +1007,15 @@ export default function App() {
 
       {/* Modals */}
       <Suspense fallback={null}>
+        {inventory && <InventoryModal {...inventory} onClose={()=>setInventory(null)}
+          onDone={()=>{setInventory(null);notify('已生成 CSV 清单，请查看下载')}}/>}
+        {showTags && <TagLibrary tags={overview?.tags ?? []} focus={activeNav.type==='tag'?activeNav.tagId:undefined}
+          undo={tagUndo} onClose={()=>setShowTags(false)} onUpdate={(next,source,target)=>{
+            setTagUndo(next)
+            setActiveNav(nav=>nav.type==='tag' && nav.tagId===source ? target ? {type:'tag',tagId:target} : {type:'all'} : nav)
+            void request<Saved[]>('/api/search/saved').then(setSaved).catch(()=>notify('常用搜索更新失败，请重新打开搜索工具'))
+            void refreshAll()
+          }}/>}
         {toolsTab && overview && <SearchTools initial={toolsTab} data={overview}
           state={{nav:activeNav,search,filters,sortBy,sortDir}}
           onClose={()=>setToolsTab(null)}

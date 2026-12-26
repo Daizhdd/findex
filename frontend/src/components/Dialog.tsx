@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'rea
 import './inspection.css'
 
 type DialogProps = {
-  kind: 'look' | 'mirror' | 'picker' | 'detail' | 'form' | 'collection' | 'assistant' | 'search-tools'
+  kind: 'look' | 'mirror' | 'picker' | 'detail' | 'form' | 'collection' | 'assistant' | 'search-tools' | 'tags'
   label: string
   children: ReactNode
   locked?: boolean

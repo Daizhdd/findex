@@ -90,6 +90,11 @@ CREATE TABLE IF NOT EXISTS entry_tags (
 
 CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id, entry_id);
 
+CREATE TABLE IF NOT EXISTS auto_tag_routes (
+    original TEXT PRIMARY KEY,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS smart_collections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
@@ -990,6 +995,7 @@ class Database:
         offset: int = 0,
         selection_only: bool = False,
         with_hits: bool = False,
+        inventory=None,
     ) -> tuple[list[dict[str, Any]], int]:
         where: list[str] = ["m.enabled = 1"]
         indexed_terms = False
@@ -1206,6 +1212,9 @@ class Database:
             "category": "e.category",
         }
         col = sort_columns.get(sort_by, "e.mtime")
+        if inventory is not None and inventory.options.selected is not None:
+            where.append("e.id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(inventory.options.selected))
         direction = "ASC" if sort_dir.lower() == "asc" else "DESC"
         # SQLite can otherwise walk the whole mtime index even for one FTS hit.
         source = "active_entries e"
@@ -1233,7 +1242,9 @@ class Database:
 
             columns = ("e.id,e.name,e.path,e.starred,trim(e.note)<>'' AS has_note" if selection_only
                        else "e.*, m.name AS mount_name, m.path AS mount_path")
-            rows = conn.execute(
+            if inventory is not None and total != inventory.options.expected:
+                return [], total
+            cursor = conn.execute(
                 f"""
                 SELECT {columns}
                 FROM {source}
@@ -1243,7 +1254,12 @@ class Database:
                 LIMIT ? OFFSET ?
                 """,
                 params + [limit, offset],
-            ).fetchall()
+            )
+            if inventory is not None:
+                while batch := cursor.fetchmany(250):
+                    inventory.write(self._attach_tags(conn, [dict(r) for r in batch]))
+                return [], total
+            rows = cursor.fetchall()
             if selection_only:
                 return [dict(r) for r in rows], total
             items = self._attach_tags(conn, [dict(r) for r in rows])
@@ -1338,6 +1354,10 @@ class Database:
     ) -> None:
         """One transaction for the scan, rather than reconnecting for each tagged file."""
         now = time.time()
+        routes = dict(conn.execute(
+            "SELECT original,t.name FROM auto_tag_routes r JOIN tags t ON t.id=r.tag_id"))
+        if routes:
+            queue = [(path, [(routes.get(n,n),color) for n,color in specs]) for path,specs in queue]
         tags = {name: color for _, specs in queue for name, color in specs}
         conn.executemany(
             "INSERT OR IGNORE INTO tags (name, color, created_at) VALUES (?, ?, ?)",
