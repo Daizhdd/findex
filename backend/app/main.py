@@ -45,6 +45,7 @@ from .search_tools import router as search_router
 from .tag_library import router as tag_router
 from .inventory import router as inventory_router
 from .text_preview import preview_text
+from .space_report import space_report
 from .discovery import discover_local_sources
 from .local_access import INTERNAL_TOKEN_HEADER, LocalAccessMiddleware
 from .models import (
@@ -123,7 +124,7 @@ def create_app(
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.4.0",
+        version="1.5.0",
         lifespan=lifespan,
     )
 
@@ -147,6 +148,10 @@ def create_app(
             "fts5": db.fts5_enabled,
             "watcher": watcher.status(),
         }
+
+    @app.get("/api/space-report")
+    def api_space_report():
+        return space_report(db)
 
     @app.get("/api/overview")
     def api_overview() -> dict[str, Any]:

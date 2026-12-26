@@ -29,6 +29,7 @@ import { CATEGORY_STYLE, formatBytes } from './utils'
 const AgentWorkbenchModal = lazy(() => import('./components/AgentWorkbenchModal').then(m => ({ default: m.AgentWorkbenchModal })))
 const TagLibrary = lazy(() => import('./components/TagLibrary').then(m => ({default:m.TagLibrary})))
 const InventoryModal = lazy(() => import('./components/InventoryModal').then(m => ({default:m.InventoryModal})))
+const SpaceReport = lazy(() => import('./components/SpaceReport').then(m => ({default:m.SpaceReport})))
 const AssistantModal = lazy(() => import('./components/AssistantModal').then(m => ({ default: m.AssistantModal })))
 const SearchTools = lazy(() => import('./components/SearchTools').then(m => ({default:m.SearchTools})))
 const NoteDialog = lazy(() => import('./components/SearchTools').then(m => ({default:m.NoteDialog})))
@@ -186,7 +187,7 @@ export default function App() {
     : undefined
   const { entries, totalEntries, listError, loadingEntries, refresh, loadMore, queryKey } =
     useEntries(activeNav, debouncedSearch, filters, sortBy, sortDir, indexVersion, activeCollection?.rules)
-  const health = activeNav.type === 'health'
+  const health = activeNav.type === 'health' || activeNav.type === 'space'
 
   const orderedIds = useMemo(() => entries.map((e) => e.id), [entries])
   const multiSelect = useMultiSelect(orderedIds, {pruneOnChange:!crossPage})
@@ -686,6 +687,7 @@ export default function App() {
   const searching = filtered || Boolean(debouncedSearch.trim())
   const busy = search.trim() !== debouncedSearch.trim() || loadingEntries
   const headerMeta = useMemo(() => {
+    if (activeNav.type === 'space') return { title: '空间分析', subtitle: '按索引中的逻辑大小统计，点击查看对应档案' }
     if (activeNav.type === 'health') return { title: '无损体检', subtitle: '重复文件、空间占用和受保护工程' }
 
     let title = '全部档案'
@@ -745,7 +747,7 @@ export default function App() {
           onSelectNav={(nav) => {
             setMobileNav(false)
             setActiveNav(nav)
-            if (nav.type === 'health') setSelectedEntry(null)
+            if (nav.type === 'health' || nav.type === 'space') setSelectedEntry(null)
           }}
           onOpenMountModal={addMount}
           onOpenDiscoveryModal={openDiscovery}
@@ -860,6 +862,14 @@ export default function App() {
             )}
             {!overview ? (
               !overviewError && <Loading label="正在连接本地索引" />
+            ) : activeNav.type === 'space' ? (
+              <Suspense fallback={<Loading label="正在汇总索引" />}>
+                <SpaceReport
+                  revision={`${indexVersion ?? ''}:${reportRefresh}`}
+                  onApply={applySearch}
+                  onMount={addMount}
+                />
+              </Suspense>
             ) : health ? (
               <HealthView
                 indexVersion={indexVersion}

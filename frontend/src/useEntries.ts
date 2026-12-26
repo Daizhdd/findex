@@ -30,7 +30,7 @@ export function useEntries(
   }), [nav, search, filters, sortBy, sortDir])
   // An edit in this tab or another tab can change membership without changing the ID.
   const queryKey = JSON.stringify([params, collectionRules])
-  const enabled = nav.type !== 'health' && indexVersion !== null
+  const enabled = nav.type !== 'health' && nav.type !== 'space' && indexVersion !== null
   const [refreshId, setRefreshId] = useState(0)
   const revision = JSON.stringify([indexVersion, refreshId])
   const [page, setPage] = useState<Page | null>(null)

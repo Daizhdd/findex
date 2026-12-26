@@ -194,3 +194,4 @@ export type NavSection =
   | { type: 'tag'; tagId: number }
   | { type: 'mount'; mountId: number }
   | { type: 'health' }
+  | { type: 'space' }
