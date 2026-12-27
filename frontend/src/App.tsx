@@ -14,14 +14,13 @@ import { ActiveFilters, EntryFilterDialog, type EntryFilters } from './component
 import { FileGrid } from './components/FileGrid'
 import { FileList } from './components/FileList'
 import { HealthView } from './components/HealthView'
-import { MirrorModal } from './components/MirrorModal'
 import { MountModal } from './components/MountModal'
 import { formatSyncModeLabel, type SyncMode } from './components/MountSyncModeControl'
 import { QuickLookModal } from './components/QuickLookModal'
 import { ScanJobBanner } from './components/ScanJobBanner'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
-import type { Saved, SearchState } from './components/searchState'
+import { scopeLabel, type Saved, type SearchState } from './components/searchState'
 import type { TagUndo } from './components/TagLibrary'
 import type { EntryItem, NavSection, OverviewData, SmartCollection } from './types'
 import { CATEGORY_STYLE, formatBytes } from './utils'
@@ -30,6 +29,8 @@ const AgentWorkbenchModal = lazy(() => import('./components/AgentWorkbenchModal'
 const TagLibrary = lazy(() => import('./components/TagLibrary').then(m => ({default:m.TagLibrary})))
 const InventoryModal = lazy(() => import('./components/InventoryModal').then(m => ({default:m.InventoryModal})))
 const SpaceReport = lazy(() => import('./components/SpaceReport').then(m => ({default:m.SpaceReport})))
+const FolderBrowser = lazy(() => import('./components/FolderBrowser'))
+const MirrorModal = lazy(() => import('./components/MirrorModal').then(m => ({default: m.MirrorModal})))
 const TransferModal = lazy(() => import('./components/TransferModal').then(m => ({default:m.TransferModal})))
 const MissingModal = lazy(() => import('./components/MissingModal').then(m => ({default:m.MissingModal})))
 const AssistantModal = lazy(() => import('./components/AssistantModal').then(m => ({ default: m.AssistantModal })))
@@ -189,7 +190,7 @@ export default function App() {
   const activeCollection = activeNav.type === 'collection'
     ? overview?.collections.find((col) => col.id === activeNav.collectionId)
     : undefined
-  const { entries, totalEntries, listError, loadingEntries, refresh, loadMore, queryKey } =
+  const { entries, totalEntries, listError, loadingEntries, refresh, loadMore, queryKey, revision: entryRevision } =
     useEntries(activeNav, debouncedSearch, filters, sortBy, sortDir, indexVersion, activeCollection?.rules)
   const health = activeNav.type === 'health' || activeNav.type === 'space'
 
@@ -730,6 +731,9 @@ export default function App() {
   }
   const scanning = isScanningAll || scanningMountId !== null
   const hasMounts = (overview?.mounts?.length ?? 0) > 0
+  const exportLabel = activeNav.type === 'mount' && overview
+    ? scopeLabel(activeNav, overview) ?? headerMeta.title : headerMeta.title
+  const directOnly = activeNav.type === 'mount' && activeNav.folderRecursive === false
   const scanWarnings = overview?.mounts.flatMap((mount) => {
     const watcherError = overview.watcher.errors?.[mount.id]
     const reason = [mount.scan_error, watcherError].filter(Boolean).join('；')
@@ -780,7 +784,7 @@ export default function App() {
           onInventory={()=>{
             if (!totalEntries) {notify('当前没有可导出的文件');return}
             setInventory({state:{nav:activeNav,search:debouncedSearch,filters,sortBy,sortDir},total:totalEntries,
-              selected:multiSelect.selectedList,label:headerMeta.title})
+              selected:multiSelect.selectedList,label:exportLabel})
           }}
           filtered={filtered}
           onOpenFilters={() => setShowFilters(true)}
@@ -866,6 +870,13 @@ export default function App() {
                 <button onClick={refresh} className="ml-3 underline cursor-pointer">重试</button>
               </div>
             )}
+            {hasMounts && activeNav.type === 'mount' && (
+              <Suspense fallback={<div className="h-10" />}>
+                <FolderBrowser key={JSON.stringify([activeNav.mountId, activeNav.folder])}
+                  nav={activeNav} search={debouncedSearch} filters={filters}
+                  revision={entryRevision} onNavigate={setActiveNav} />
+              </Suspense>
+            )}
             {!overview ? (
               !overviewError && <Loading label="正在连接本地索引" />
             ) : activeNav.type === 'space' ? (
@@ -888,7 +899,14 @@ export default function App() {
               <Welcome onMount={addMount} onDiscover={openDiscovery} />
             ) : busy && !entries.length ? (
               <Loading label="正在检索档案" />
-            ) : listError && !entries.length ? null : !entries.length ? (
+            ) : listError && !entries.length ? null : !entries.length && directOnly ? (
+              <div role="status" className="py-10 text-center text-[13px] text-[var(--ink-secondary)]">
+                <p>{searching ? '当前层没有匹配的档案' : '当前层没有直属文件或折叠工程'}</p>
+                <button className="shell-button mt-2" onClick={() => setActiveNav({ ...activeNav, folderRecursive: true })}>
+                  查看含子目录的结果
+                </button>
+              </div>
+            ) : !entries.length ? (
               <div className="flex min-h-full flex-col items-center justify-center gap-2 py-8 text-center">
                 <div className="mb-2 text-[var(--accent)]">
                   {searching ? <SearchX size={32} /> : activeNav.type === 'starred' ? <Star size={32} /> : <FolderOpen size={32} />}
@@ -1138,12 +1156,12 @@ export default function App() {
         />
       )}
 
-      {showMirrorModal && (
+      {showMirrorModal && <Suspense fallback={null}>
         <MirrorModal
           activeNav={activeNav}
           search={search}
           filters={filters}
-          scopeLabel={headerMeta.title}
+          scopeLabel={exportLabel}
           selectedEntryIds={mirrorEntryIds}
           onClose={() => {
             setShowMirrorModal(false)
@@ -1158,7 +1176,7 @@ export default function App() {
             fetchOverview()
           }}
         />
-      )}
+      </Suspense>}
 
       {/* Floating Batch Action Bar */}
       {!health && (

@@ -18,18 +18,19 @@ from .db import Database
 MANIFEST_NAME = ".findex_mirror_manifest.json"
 
 
-def ensure_entry_safe_path(db: Database, entry_id: int) -> tuple[dict[str, Any], Path]:
-    entry = db.get_entry(entry_id)
-    if not entry:
+def ensure_entry_safe_path(
+    db: Database, entry_id: int, *, indexed_entry: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], Path]:
+    # Batch callers already hold the joined entry/mount rows from the index.
+    entry = indexed_entry if indexed_entry is not None else db.get_entry(entry_id)
+    if not entry or entry["id"] != entry_id:
         raise FileNotFoundError(f"Entry {entry_id} not found")
-    target = Path(entry["path"]).resolve()
-    mount_root = Path(entry["mount_path"]).resolve()
+    target = Path(entry["path"]).resolve(strict=True)
+    mount_root = Path(entry["mount_path"]).resolve(strict=True)
     try:
         target.relative_to(mount_root)
     except ValueError as exc:
         raise PermissionError("Entry path is outside mounted directory") from exc
-    if not target.exists():
-        raise FileNotFoundError(f"Original path no longer exists: {target}")
     return entry, target
 
 
@@ -511,6 +512,8 @@ def export_mirror(
     collection_id: int | None = None,
     category: str | None = None,
     mount_id: int | None = None,
+    folder: str = "",
+    folder_recursive: bool = True,
     q: str = "",
     tag_id: int | None = None,
     starred: bool | None = None,
@@ -537,7 +540,15 @@ def export_mirror(
                 raise ValueError("未选择任何要导出的条目")
             if len(unique_ids) > MIRROR_LIMIT:
                 raise ValueError(f"当前选择 {len(unique_ids)} 项，每次最多导出 {MIRROR_LIMIT} 项")
-            entries = db.get_entries_by_ids(unique_ids)
+            if mount_id is not None:
+                entries, _ = db.query_entries(
+                    mount_id=mount_id, folder=folder, folder_recursive=folder_recursive,
+                    selected_ids=unique_ids, limit=MIRROR_LIMIT,
+                )
+                if len(entries) != len(unique_ids):
+                    raise ValueError("部分选中档案已不在当前目录范围，请重新选择")
+            else:
+                entries = db.get_entries_by_ids(unique_ids)
             total = len(entries)
         else:
             if category is not None and category not in CATEGORY_META:
@@ -550,6 +561,7 @@ def export_mirror(
                 rules = col["rules"]
             entries, total = db.query_entries(
                 q=q, tag_id=tag_id, starred=starred, category=category, mount_id=mount_id,
+                folder=folder, folder_recursive=folder_recursive,
                 exts=exts, min_size=min_size, max_size=max_size, has_note=has_note, has_tags=has_tags,
                 modified_after=modified_after, modified_before=modified_before,
                 rules=rules, limit=MIRROR_LIMIT, offset=0,
@@ -563,9 +575,8 @@ def export_mirror(
         skipped = 0
         for entry in entries:
             try:
-                src = Path(entry["path"]).resolve(strict=True)
-                mounted = Path(entry["mount_path"]).resolve(strict=True)
-                if not src.is_relative_to(mounted) or not (src.is_dir() if entry["is_project"] else src.is_file()):
+                _, src = ensure_entry_safe_path(db, entry["id"], indexed_entry=entry)
+                if not (src.is_dir() if entry["is_project"] else src.is_file()):
                     raise ValueError
             except (OSError, RuntimeError, ValueError):
                 skipped += 1
@@ -577,9 +588,9 @@ def export_mirror(
             else:
                 buckets = [""]
             for bucket in buckets:
-                folder = root / _sanitize_folder_name(bucket) if bucket else root
-                _check_output_dir(folder)
-                plan.append((src, folder, mode == "hardlink" and not entry["is_project"]))
+                output_dir = root / _sanitize_folder_name(bucket) if bucket else root
+                _check_output_dir(output_dir)
+                plan.append((src, output_dir, mode == "hardlink" and not entry["is_project"]))
 
         if not plan:
             raise ValueError(f"没有可导出的条目（匹配 {total} 项，跳过 {skipped} 项），未更改镜像")

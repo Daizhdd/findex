@@ -50,7 +50,8 @@ export function MirrorModal({
     target_dir: targetDir.trim(),
     mode,
     group_by: groupBy,
-    ...(isBatchSelection ? { entry_ids: selectedEntryIds } : entryScope(activeNav, search, filters)),
+    ...entryScope(activeNav, search, filters),
+    entry_ids: isBatchSelection ? selectedEntryIds : undefined,
     clean_previous: cleanPrevious,
   }
   const scopeSummary = isBatchSelection ? `已选 ${selectedEntryIds.length} 项档案` : [

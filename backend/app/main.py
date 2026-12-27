@@ -46,6 +46,7 @@ from .tag_library import router as tag_router
 from .inventory import router as inventory_router
 from .text_preview import preview_text
 from .space_report import space_report
+from .folder_browser import folder_summary
 from .annotation_transfer import router as transfer_router
 from .missing_records import router as missing_router
 from .discovery import discover_local_sources
@@ -62,6 +63,7 @@ from .models import (
     EntrySearch,
     EntryTagsUpdate,
     EntryUpdate,
+    FolderQuery,
     IntakeRequest,
     MirrorExportRequest,
     MountCreate,
@@ -126,7 +128,7 @@ def create_app(
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.7.0",
+        version="1.8.0",
         lifespan=lifespan,
     )
 
@@ -285,6 +287,21 @@ def create_app(
         return job
 
     # ---------- Entries ----------
+    @app.get("/api/mounts/{mount_id}/folders")
+    def api_list_folders(mount_id: int, params: Annotated[FolderQuery, Query()]):
+        return api_search_folders(mount_id, params)
+
+    @app.post("/api/mounts/{mount_id}/folders")
+    def api_search_folders(mount_id: int, params: FolderQuery):
+        try:
+            return folder_summary(db, mount_id, params)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.get("/api/entries")
     def api_list_entries(params: Annotated[EntrySearch, Query()]) -> dict[str, Any]:
         return api_search_entries(params)

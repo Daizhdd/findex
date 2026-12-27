@@ -192,6 +192,6 @@ export type NavSection =
   | { type: 'category'; category: string }
   | { type: 'collection'; collectionId: number }
   | { type: 'tag'; tagId: number }
-  | { type: 'mount'; mountId: number }
+  | { type: 'mount'; mountId: number; folder?: string; folderRecursive?: boolean }
   | { type: 'health' }
   | { type: 'space' }

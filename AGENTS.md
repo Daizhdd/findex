@@ -1,6 +1,6 @@
 # AGENTS.md — 拾序 · Findex 项目记忆与开发约定
 
-> 更新日期：2026-12-26（当前主分支版本：`v1.7.0`）
+> 更新日期：2026-12-27（本文对应 `v1.8.0`）
 > 本文件供跨端/跨会话 Agent（反重力客户端、T3 Code 等）快速接续上下文，记录架构决策、硬约束、已验证避坑经验与阶段进度。
 
 ---
@@ -15,7 +15,7 @@
 
 ---
 
-## 2. 当前阶段与已交付成果（截至 v1.7.0）
+## 2. 当前阶段与已交付成果（截至 v1.8.0）
 
 | 版本 / PR | 核心交付 |
 | :--- | :--- |
@@ -35,12 +35,13 @@
 | **PR #19 / v1.5.0** | **空间分析（只读索引洞察）**：基于单一 SQLite 一致性快照零盘扫描生成占用报告，支持按空间/数量切换与 6 维交互图表（分类、挂载目录、体积分段、Top 12 扩展名、Top 10 一级目录、12 个月趋势与冷热分层），点击图表直达工作台对应筛选视图 |
 | **PR #20 / v1.6.0** | **整理记录备份与迁移（`.findexpack`）**：支持按目录导出/恢复星标、备注、标签记录包与挂载目录间直接迁移；恢复前预览匹配/变化/冲突项、保留目标已有备注、支持字段级选择与 60 秒撤销 |
 | **PR #21 / v1.7.0** | **失联档案查找与安全标记找回**：从空间分析或目录菜单浏览完整同步后失联的档案，按大小/快速指纹（>64 KiB 同时核对修改时间）列出已启用目录中的候选副本；由用户手动选定并只读核验后补充星标/标签/备注，不自动选副本，保留旧记录并支持 60 秒撤销 |
+| **v1.8.0** | **挂载目录层级浏览与子目录精准钻取**。按占用排列匹配的直接子目录，支持面包屑和含子目录/仅当前层切换。空间分析一级目录及根目录、常用搜索、跨页整理、CSV 清单和镜像预览共用目录范围。 |
 
-- **当前验证基线**：22 个后端测试模块，**288 passed, 1 skipped**（Windows 目录符号链接权限跳过项）；前端 `tsc -b && vite build` 零报错（主包 ~489.7 KB < 500 KB，各弹窗与视图按需懒加载）；独立单文件 `dist/Findex.exe`（26.53 MB，v1.7.0）及便携包 `dist/Findex-v1.7.0-Windows.zip` 已通过脱离源码目录启动、托盘单例、旧库升级及 `--mcp --self-test`（`1.7.0`, 19 tools）端到端实测。
+- **当前验证基线**。23 个后端测试模块，**296 passed, 1 skipped**（Windows 目录符号链接权限跳过项）。前端 `tsc -b && vite build` 零告警、零报错，主包 481.61 kB。隔离 Chrome 在 1360px 和 390px 均通过目录钻取、筛选恢复、202 项跨页编辑与撤销、CSV 和镜像预览检查，214 个测试文件和子目录修改时间不变。独立单文件 `dist/Findex.exe`（26.54 MiB）已通过源码目录外启动、托盘单例、v1.7.0 临时旧库升级及 `--mcp --self-test`（`1.8.0`，19 tools），便携包为 `dist/Findex-v1.8.0-Windows.zip`。
 - **下一阶段路线（Roadmap）**：
   - [x] 系统托盘常驻、单例防多开与可选开机自启（v1.1.0 已交付）
   - [x] 内置可插拔 AI 智能摘要与自动打标（v1.1.0 已交付，默认云端 OpenAI/DeepSeek 兼容 API，支持自定义地址）
-  - [ ] 发布 GitHub Release（最新已发 Release 为 `v1.0.0`，`v1.1.0`–`v1.7.0` 已合入 `main` 且本地便携包已就绪，待确认后对外发版）
+  - [ ] 发布 GitHub Release `v1.8.0`（已发布至 `v1.7.0`，新版本待确认后对外发版）
   - [ ] X 账号 `@mofangEnthusias` 分屏视频发版宣传 + 5 大模型驱动 Findex MCP 性价比横评（评测工具与 24 秒三版视频已就绪，待真实云模型 API 实测）
 
 ---
@@ -53,6 +54,7 @@
 - `app/db.py` / `app/han_search.py`：SQLite Schema、幂等列迁移、`read_snapshot()` WAL 只读快照、`entries_fts`（FTS5 `trigram` 外部内容表 + 3 条原子同步触发器）、汉字双字（Bigram）索引、复合索引、筛选/搜索/智能合集查询构建器、批量操作撤销。
 - `app/ai/`（`extractor.py` / `providers.py` / `routes.py` / `schema.py` / `service.py`）：云端 OpenAI / DeepSeek / 自定义兼容 API 智能摘要与自动打标、目录授权与脱敏、DPAPI/加密存储、用量预估、缓存复用与整批撤销。
 - `app/content_search.py` / `app/document_jobs.py` / `app/search_tools.py`：本机正文摘录后台索引、字段限定检索语法、片段提取与常用搜索管理。
+- `app/folder_browser.py` 与 `Database.entry_query` 共用活跃条目条件。`GET /api/mounts/{mount_id}/folders` 和同路径 POST 在同一 WAL 快照内查挂载信息、筛选条件与目录汇总。前端用 POST 避免将搜索正文和长路径放进 URL。
 - `app/tag_library.py` / `app/inventory.py` / `app/text_preview.py` / `app/space_report.py` / `app/annotation_transfer.py` / `app/missing_records.py`：标签库管理（含自动标签路由跟随与撤销）、隐私可控 CSV 档案清单、文本/CSV 只读预览与多编码解码、单快照空间分析报告、`.findexpack` 备份迁移与失联档案标记找回。
 - `app/discovery.py` / `app/scan_jobs.py` / `app/scanner.py` / `app/watcher.py`：本机资料探测、异步批量扫描（可取消）、零侵入增量只读扫描与工程折叠、`realtime` / `interval` / `manual` 三模式调度。
 - `app/office_preview.py` / `app/excel_formats.py` / `app/zip_preview.py` / `app/pinyin.py` / `app/batch_undo.py` / `app/actions.py` / `app/local_access.py`：只读快览、拼音检索、60 秒批量撤销（含星标/标签/备注）与安全本地动作。
@@ -60,6 +62,7 @@
 
 ### 前端（`frontend/src/`）
 - `App.tsx` / `api.ts` / `types.ts` / `useEntries.ts` / `hooks/useAgentEvents.ts`：工作台主控、SSE 实时同步与防抖刷新、后台任务轮询、全局快捷键。
+- `components/FolderBrowser.tsx` 按需加载。挂载导航的 `folder` / `folderRecursive` 经 `entryScope` 序列化，`components/searchState.ts` 还原。旧常用搜索默认从根目录递归查看。
 - 核心组件（大型弹窗与分析视图均按 `React.lazy` 拆包以保持主包 < 500 KB）：`AgentWorkbenchModal.tsx`、`AssistantModal.tsx`、`SpaceReport.tsx`、`TransferModal.tsx`、`MissingModal.tsx`、`SearchTools.tsx`、`TagLibrary.tsx`、`InventoryModal.tsx`、`TextPreview.tsx`、`OfficePreview.tsx`、`ZipPreview.tsx`、`DiscoveryModal.tsx`、`CollectionModal.tsx`、`HealthView.tsx`、`EntryFilters.tsx`。
 
 ### 桌面打包（`packaging/`）
@@ -96,17 +99,27 @@
    - `TestClient` 测试必须使用 `base_url="http://127.0.0.1:8765"`（写请求同时带同源 `Origin`），否则会被 `LocalAccessMiddleware` 拦截返回 403。
    - 只读聚合报表（如 `space_report.py`）和迁移/找回预览须统一走 `db.read_snapshot()`，确保多条 SQL 读同一 WAL 快照且不阻塞后台扫描。
    - 失联档案与 `.findexpack` 恢复中，>64 KiB 文件以 `size + quick_hash + mtime` 核验并显式向用户说明首尾指纹局限，绝不在多副本场景自动猜测写入。
+   - 子目录必须绑定挂载 ID，按规范化后的 `folder + "/"` 做字面前缀匹配。根目录 `folder=""` 且 `folder_recursive=false` 时仅取不含斜杠的条目。折叠工程计为单条档案。子目录卡片始终统计匹配的后代，切换层级仅影响列表和操作范围。
 
 ---
 
 ## 5. 常用开发与发布命令
 
 ```powershell
-# 后端全量测试
-cd backend; .\.venv\Scripts\pytest.exe -q
+# 后端全量测试（从仓库根目录执行，使用临时数据目录）
+$previousDataDir = $env:FINDEX_DATA_DIR
+$env:FINDEX_DATA_DIR = Join-Path ([IO.Path]::GetTempPath()) ("findex-tests-" + [guid]::NewGuid())
+Push-Location backend
+try { .\.venv\Scripts\pytest.exe -q } finally {
+    Pop-Location
+    $env:FINDEX_DATA_DIR = $previousDataDir
+}
 
 # 前端类型检查与生产构建
-cd frontend; npm run build
+npm --prefix frontend run build
+
+# 回到仓库根目录，使用带 Playwright 的后端环境和本机 Chrome 实测目录导航
+.\backend\.venv\Scripts\python.exe .\scripts\check_folder_browser.py
 
 # Windows 一键启动网页版
 .\start.ps1

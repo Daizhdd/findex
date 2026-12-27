@@ -49,6 +49,14 @@
 
 ---
 
+## v1.8.0 按挂载目录逐层浏览
+
+在侧栏选择挂载目录，点击子目录卡片进入下一层。点击路径上的任一级可返回，左侧硬盘图标可直达根目录。卡片按占用从大到小排列，显示该分支中符合搜索和筛选条件的档案数与总大小。
+
+- **含子目录** 默认列出整个分支。切换到 **仅当前层** 后，列表只显示直属文件和折叠工程，子目录卡片仍可进入。目录来自本机索引的只读快照，空目录、失联档案和没有匹配项的分支不显示。浏览不会触发扫描。
+- **常用搜索** 会记住路径和层级模式。跨页全选、批量整理、CSV 清单及镜像预览都沿用当前范围。例如进入 `docs` 后，`docs-2026` 中的文件不会被选中。
+- 在 **空间分析 → 一级目录占用 Top 10** 中点击目录可查看整个分支，点击 **（根目录）** 只查看挂载根目录直属档案。
+
 ## v1.7 失联档案与标记找回
 
 打开 **空间分析 → 查看失联档案**，或从单个挂载目录的管理菜单进入。完整同步后不再收录的档案会列在这里，可能是移动、改名或忽略规则变化造成的。可以按目录、旧路径、备注、标签筛选，复制旧路径，查看原来的星标和备注。
@@ -248,10 +256,12 @@ cd frontend
 npm ci
 npm run dev
 
-# 3. 运行全量后端测试（238 项测试）
+# 3. 在独立终端设置 FINDEX_DATA_DIR 指向临时目录后运行后端测试
 cd backend
 pytest -v
 ```
+
+v1.8.0 在 Windows 上实测 296 项通过，1 项目录符号链接用例跳过。前端生产构建主包 481.61 kB。安装 Playwright 和 Chrome 后，可在仓库根目录运行 `python scripts/check_folder_browser.py`，使用临时索引和样本文件验证 1360px 与 390px 布局下的目录导航、筛选、导出及撤销。
 
 ---
 
@@ -309,6 +319,7 @@ findex/
 │   │   ├── main.py             # FastAPI 路由、缩略图缓存、流式预览与静态托管
 │   │   ├── config.py           # 冻结/便携路径、工程指纹与 27 项全盘降噪黑名单
 │   │   ├── db.py               # SQLite Schema、FTS5 Trigram 全文索引与智能合集查询
+│   │   ├── folder_browser.py   # 只读索引目录汇总、相对路径校验和子目录筛选
 │   │   ├── discovery.py        # 本机常用个人目录与非系统数据盘探测及重叠分析
 │   │   ├── scan_jobs.py        # 后台异步批量收纳队列、实时进度与安全取消
 │   │   ├── models.py           # Pydantic 请求、同步策略与规则校验模型
@@ -325,13 +336,14 @@ findex/
 │   │   ├── runtime_state.py    # 回环 Token 运行发现、ACL 保护与 SSE 事件总线
 │   │   ├── watcher.py          # 实时监听 / 定时增量 / 仅手动三模式同步调度器
 │   │   └── actions.py          # 默认打开、资源管理器定位、目录浏览与镜像导出
-│   └── tests/                  # 14 个测试模块、238 项全链路自动化测试
+│   └── tests/                  # 23 个测试模块、297 项自动化测试
 ├── frontend/
 │   └── src/
 │       ├── App.tsx             # 工作台主控、SSE 实时联动、批量撤销与全局快捷键
 │       ├── hooks/              # useAgentEvents（SSE 防抖/乱序过滤）与 useMultiSelect
 │       └── components/         # AgentWorkbenchModal / AgentProposalCard / DiscoveryModal / ScanJobBanner / CollectionModal / OfficePreview / ZipPreview / HealthView 等
 ├── scripts/
+│   ├── check_folder_browser.py # 隔离目录导航实测（Playwright + Chrome）
 │   └── create_mcp_benchmark_vault.py  # 200 文件杂乱靶场生成器（演示与多模型横评）
 └── docs/
     ├── MCP_ARCHITECTURE.md     # MCP Agent 操作台架构与接口契约

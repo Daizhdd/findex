@@ -609,7 +609,7 @@ export function SpaceReport({ revision, onApply, onMount, onMissing }: SpaceRepo
               <Layers size={15} className="text-[var(--forest)]" />
               一级目录占用 Top 10
             </h3>
-            <span className="text-[11.5px] text-[var(--ink-muted)]">点击进入对应挂载目录</span>
+            <span className="text-[11.5px] text-[var(--ink-muted)]">点击查看对应档案</span>
           </div>
           <div className="divide-y divide-[var(--border-subtle)] max-h-[340px] overflow-y-auto">
             {sortedFolders.length === 0 ? (
@@ -619,6 +619,7 @@ export function SpaceReport({ revision, onApply, onMount, onMissing }: SpaceRepo
                 <button
                   key={`${item.mount_id}:${item.folder}`}
                   type="button"
+                  title={item.folder ? item.mount_name + ' / ' + item.folder : item.mount_name + ' · 仅根目录直属档案'}
                   onClick={() => drill(item, 'size')}
                   className="w-full px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]/50"
                 >
@@ -627,7 +628,7 @@ export function SpaceReport({ revision, onApply, onMount, onMissing }: SpaceRepo
                       <span className="font-medium text-[var(--ink-primary)] truncate">
                         {item.label}
                       </span>
-                      <span className="shrink-0 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-muted)]">
+                      <span className="max-w-[45%] shrink-0 truncate rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-muted)]">
                         {item.mount_name}
                       </span>
                     </span>
