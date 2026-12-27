@@ -14,7 +14,7 @@ import type { IntakeRequest, LocalDiscoveryData, ScanJobStatus } from './compone
 import type { SyncMode } from './components/MountSyncModeControl'
 import type { AgentLogPage, AgentProposal, AgentRevertResult, AgentStatusData } from './components/agentTypes'
 
-// The list and full-scope mirror must always use the same search constraints.
+// One scope for the list, folder counts, saved searches, selection and exports.
 export function entryScope(nav: NavSection, search: string, filters: EntryFilters) {
   return {
     ...filters,
@@ -23,6 +23,8 @@ export function entryScope(nav: NavSection, search: string, filters: EntryFilter
     collection_id: nav.type === 'collection' ? nav.collectionId : undefined,
     tag_id: nav.type === 'tag' ? nav.tagId : undefined,
     mount_id: nav.type === 'mount' ? nav.mountId : undefined,
+    folder: nav.type === 'mount' ? nav.folder ?? '' : undefined,
+    folder_recursive: nav.type === 'mount' ? nav.folderRecursive ?? true : undefined,
     starred: nav.type === 'starred' ? true : undefined,
   }
 }

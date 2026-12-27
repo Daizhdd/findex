@@ -88,7 +88,7 @@ export function SearchTools({ state, data, initial, onClose, onApply, onSaved }:
         <div className="st-search"><Search size={17}/><input aria-label="搜索关键词" value={term} onChange={e=>setTerm(e.target.value)}
           onKeyDown={e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing && canUse) apply()}}
           placeholder={mode === '综合' ? '文件名、路径、拼音、标签、备注、摘要' : '多个词用空格分隔，完整短语加英文双引号'}/></div>
-        <p>当前范围 · {scopeLabel(state.nav,data)}{chips.map(c=>'  /  '+c.prefix+' '+c.text).join('')}</p>
+        <p className="break-all">当前范围 · {scopeLabel(state.nav,data)}{chips.map(c=>'  /  '+c.prefix+' '+c.text).join('')}</p>
         <button className="st-hint" onClick={()=>change('index')}>
           <FileSearch size={23}/><span><b>{ready ? '可搜索 '+ready.toLocaleString()+' 份正文' : '记得内容，忘了文件名？'}</b>
           <small>{ready ? '管理索引、补齐新文件或重试未读取的文档' : '按目录开启本机正文索引，无需调用 AI'}</small></span><ArrowRight size={16}/>

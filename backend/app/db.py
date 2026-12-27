@@ -9,6 +9,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 from weakref import WeakValueDictionary
@@ -17,6 +18,7 @@ from .batch_undo import BatchField, BatchUndo, UNDO_SECONDS, snapshot
 from .ai.schema import SCHEMA as AI_SCHEMA
 from . import content_search, han_search
 from .config import DB_PATH, DEFAULT_SMART_COLLECTIONS
+from .folder_browser import folder_predicates
 from .pinyin import build_search_pinyin, normalize_query_tokens, to_pinyin_abbr, to_pinyin_full
 
 
@@ -198,6 +200,20 @@ FTS5_STATEMENTS: tuple[str, ...] = (
 
 def _fts5_phrase(token: str) -> str:
     return '"' + token.replace('"', '""') + '"'
+
+
+@dataclass
+class EntryQuery:
+    source: str
+    where: list[str]
+    params: list[Any]
+    scope: str | None
+    words: list[str]
+    frequent_han: tuple[int, int, str, list[str]] | None
+
+    @property
+    def from_sql(self) -> str:
+        return f"FROM {self.source} JOIN mounts m ON m.id = e.mount_id WHERE {' AND '.join(self.where)}"
 
 
 class Database:
@@ -978,12 +994,15 @@ class Database:
                 )
         return self.get_entry(entry_id)
 
-    def query_entries(
+    def entry_query(
         self,
+        conn: sqlite3.Connection,
         *,
         q: str = "",
         category: str | None = None,
         mount_id: int | None = None,
+        folder: str = "",
+        folder_recursive: bool = True,
         tag_id: int | None = None,
         starred: bool | None = None,
         exts: str | None = None,
@@ -994,14 +1013,9 @@ class Database:
         has_note: bool | None = None,
         has_tags: bool | None = None,
         rules: dict[str, Any] | None = None,
-        sort_by: str = "mtime",
-        sort_dir: str = "desc",
-        limit: int = 120,
-        offset: int = 0,
-        selection_only: bool = False,
-        with_hits: bool = False,
-        inventory=None,
-    ) -> tuple[list[dict[str, Any]], int]:
+        selected_ids: list[int] | None = None,
+    ) -> EntryQuery:
+        """Build the same unpaged filter for listings, exports and folder summaries."""
         where: list[str] = ["m.enabled = 1"]
         indexed_terms = False
         frequent_han = None
@@ -1056,11 +1070,10 @@ class Database:
                     raise ValueError("搜索关键词过多，请减少到 64 个以内")
                 tag_py_cache = []
                 if any(t.isascii() and t.isalnum() for t in tokens):
-                    with self.read_snapshot() as conn:
-                        tag_py_cache = [
-                            (int(r["id"]), to_pinyin_full(r["name"]), to_pinyin_abbr(r["name"]))
-                            for r in conn.execute("SELECT id, name FROM tags")
-                        ]
+                    tag_py_cache = [
+                        (int(r["id"]), to_pinyin_full(r["name"]), to_pinyin_abbr(r["name"]))
+                        for r in conn.execute("SELECT id, name FROM tags")
+                    ]
                 for tok in tokens:
                     like = literal_pattern(tok)
                     pinyin = tok.isascii() and tok.isalnum()
@@ -1113,6 +1126,11 @@ class Database:
         if mount_id is not None:
             where.append("e.mount_id = ?")
             params.append(mount_id)
+            for predicate, value in folder_predicates(folder, folder_recursive):
+                where.append(predicate)
+                params.append(value)
+        elif folder or not folder_recursive:
+            raise ValueError("子目录筛选需要指定挂载目录")
 
         if tag_id is not None:
             where.append(
@@ -1142,7 +1160,7 @@ class Database:
         note_states = {has_note, (rules or {}).get("has_note")} - {None}
         tag_states = {has_tags, (rules or {}).get("has_tags")} - {None}
         if len(note_states) > 1 or len(tag_states) > 1:
-            return [], 0
+            where.append("0")
         if note_states:
             where.append("length(trim(e.note, ?)) > 0" if True in note_states else "length(trim(e.note, ?)) = 0")
             params.append(" \t\r\n\u3000")
@@ -1210,6 +1228,28 @@ class Database:
                 )
                 params.extend(tag_names)
 
+        if selected_ids is not None:
+            where.append("e.id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(selected_ids))
+        # SQLite can otherwise walk the whole mtime index even for one FTS hit.
+        source = "active_entries e"
+        if indexed_terms:
+            source = "entries e NOT INDEXED"
+            where.append("e.missing_since IS NULL")
+        return EntryQuery(source, where, params, scope, words, frequent_han)
+
+    def query_entries(
+        self,
+        *,
+        sort_by: str = "mtime",
+        sort_dir: str = "desc",
+        limit: int = 120,
+        offset: int = 0,
+        selection_only: bool = False,
+        with_hits: bool = False,
+        inventory=None,
+        **filters: Any,
+    ) -> tuple[list[dict[str, Any]], int]:
         sort_columns = {
             "mtime": "e.mtime",
             "size": "e.size",
@@ -1217,33 +1257,23 @@ class Database:
             "category": "e.category",
         }
         col = sort_columns.get(sort_by, "e.mtime")
-        if inventory is not None and inventory.options.selected is not None:
-            where.append("e.id IN (SELECT value FROM json_each(?))")
-            params.append(json.dumps(inventory.options.selected))
         direction = "ASC" if sort_dir.lower() == "asc" else "DESC"
-        # SQLite can otherwise walk the whole mtime index even for one FTS hit.
-        source = "active_entries e"
-        if indexed_terms:
-            source = "entries e NOT INDEXED"
-            where.append("e.missing_since IS NULL")
-        where_sql = " AND ".join(where)
 
         with self.read_snapshot() as conn:
+            query = self.entry_query(conn, **filters)
             total_row = conn.execute(
-                f"SELECT COUNT(*) AS cnt FROM {source} JOIN mounts m ON m.id = e.mount_id WHERE {where_sql}",
-                params,
+                f"SELECT COUNT(*) AS cnt {query.from_sql}", query.params,
             ).fetchone()
             total = int(total_row["cnt"]) if total_row else 0
             if limit == 0 or offset >= total:
                 return [], total
             # Common searches benefit from the ordered indexes and early LIMIT.
-            if indexed_terms and total > 2000 and 0 < limit <= 500:
-                source = "active_entries e"
-                if frequent_han and col == "e.mtime" and offset + limit <= 1000:
-                    position, used, clause, values = frequent_han
-                    where[position] = clause
-                    where_sql = " AND ".join(where)
-                    params = values + params[used:]
+            if total > 2000 and 0 < limit <= 500:
+                query.source = "active_entries e"
+                if query.frequent_han and col == "e.mtime" and offset + limit <= 1000:
+                    position, used, clause, values = query.frequent_han
+                    query.where[position] = clause
+                    query.params = values + query.params[used:]
 
             columns = ("e.id,e.name,e.path,e.starred,trim(e.note)<>'' AS has_note" if selection_only
                        else "e.*, m.name AS mount_name, m.path AS mount_path")
@@ -1252,13 +1282,11 @@ class Database:
             cursor = conn.execute(
                 f"""
                 SELECT {columns}
-                FROM {source}
-                JOIN mounts m ON m.id = e.mount_id
-                WHERE {where_sql}
+                {query.from_sql}
                 ORDER BY {col} {direction}, e.id DESC
                 LIMIT ? OFFSET ?
                 """,
-                params + [limit, offset],
+                query.params + [limit, offset],
             )
             if inventory is not None:
                 while batch := cursor.fetchmany(250):
@@ -1269,7 +1297,7 @@ class Database:
                 return [dict(r) for r in rows], total
             items = self._attach_tags(conn, [dict(r) for r in rows])
             if with_hits:
-                content_search.attach_hits(conn, items, scope, words)
+                content_search.attach_hits(conn, items, query.scope, query.words)
             return items, total
 
     def update_full_hash(self, entry_id: int, full_hash: str) -> None:

@@ -20,6 +20,8 @@ def _query_for_bucket(db: Database, item: dict) -> tuple[int, int]:
         kwargs["category"] = nav["category"]
     elif nav["type"] == "mount":
         kwargs["mount_id"] = nav["mountId"]
+        kwargs["folder"] = nav.get("folder", "")
+        kwargs["folder_recursive"] = nav.get("folderRecursive", True)
     elif nav["type"] == "starred":
         kwargs["starred"] = True
     items, total = db.query_entries(limit=500, **kwargs)
@@ -241,6 +243,7 @@ def test_space_report_buckets_and_drilldown_exact_match(tmp_path: Path):
         report["starred"],
         *report["categories"],
         *report["mounts"],
+        *report["folders"],
         *report["size"],
         *report["age"],
         *report["months"],

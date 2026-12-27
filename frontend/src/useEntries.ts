@@ -102,6 +102,7 @@ export function useEntries(
     loadingEntries: loading || (enabled && !current && !error),
     listError: error,
     queryKey,
+    revision,
     refresh,
     loadMore,
   }

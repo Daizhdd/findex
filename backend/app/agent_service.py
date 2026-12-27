@@ -31,7 +31,7 @@ from .zip_preview import zip_preview
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "findex"
-SERVER_VERSION = "1.7.0"
+SERVER_VERSION = "1.8.0"
 
 _PROJECT_MANIFEST_FILES = (
     "README.md",
@@ -87,6 +87,8 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
                 "q": {"type": "string", "description": "综合搜索文件名、拼音、路径、备注、标签和摘要。可用 文件名:、标签:、摘要:、备注: 或 正文: 前缀限定范围，正文仅匹配用户已手动建立的摘录索引。"},
                 "category": {"type": "string", "description": "分类过滤：document/image/video/audio/code/archive/design/project/other"},
                 "mount_id": {"type": "integer", "description": "按挂载目录 ID 过滤"},
+                "folder": {"type": "string", "description": "指定挂载目录内的相对路径，空字符串表示根目录"},
+                "folder_recursive": {"type": "boolean", "default": True, "description": "是否包含下级目录"},
                 "tag_id": {"type": "integer", "description": "按标签 ID 过滤"},
                 "collection_id": {"type": "integer", "description": "按智能合集 ID 过滤"},
                 "starred": {"type": "boolean", "description": "仅看已星标或未星标条目"},
@@ -259,6 +261,9 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "inputSchema": _schema(
             {
                 "target_dir": {"type": "string", "description": "计划导出的目标目录路径"},
+                "mount_id": {"type": "integer"},
+                "folder": {"type": "string"},
+                "folder_recursive": {"type": "boolean", "default": True},
                 "mode": {"type": "string", "enum": ["shortcut", "hardlink"], "default": "shortcut"},
                 "group_by": {"type": "string", "enum": ["category", "flat", "tag"], "default": "category"},
                 "entry_ids": {"type": "array", "items": {"type": "integer"}},

@@ -193,7 +193,8 @@ def space_report(db, today: date | None = None) -> dict[str, Any]:
             label = folder if folder else "（根目录）"
             item = bucket(
                 label,
-                nav={"type": "mount", "mountId": r["mount_id"]},
+                nav={"type": "mount", "mountId": r["mount_id"],
+                     "folder": folder, "folderRecursive": bool(folder)},
                 mount_id=r["mount_id"],
                 mount_name=r["mount_name"],
                 folder=folder,

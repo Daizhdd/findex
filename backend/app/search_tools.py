@@ -35,7 +35,10 @@ def router(db, documents):
             raise HTTPException(400, "名称不能为空，搜索词最多 2,048 个字符")
         try:
             parse(body.params.q.strip())
-            params = body.params.model_dump_json(exclude_none=True, exclude={"limit", "offset"})
+            exclude = {"limit", "offset"}
+            if body.params.mount_id is None:
+                exclude.update({"folder", "folder_recursive"})
+            params = body.params.model_dump_json(exclude_none=True, exclude=exclude)
             with db.connect() as conn:
                 cur = conn.execute("INSERT INTO saved_searches(name,params,created) VALUES(?,?,?)",
                                    (name, params, time.time()))

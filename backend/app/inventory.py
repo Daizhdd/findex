@@ -116,6 +116,7 @@ def router(db):
             _, total = db.query_entries(
                 **scope.model_dump(exclude={"limit", "offset", "collection_id"}),
                 rules=col["rules"] if col else None,
+                selected_ids=body.selected,
                 limit=body.expected,
                 inventory=report,
             )

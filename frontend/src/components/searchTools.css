@@ -19,7 +19,7 @@ button.st-hint,.st-open {cursor:pointer}
 .st-open{text-align:left}
 .st-open:hover{color:var(--accent)}
 .st-rule {border-top:1px solid var(--border-subtle);padding:14px 0}
-.st-rule small {max-height:90px;overflow:auto}
+.st-rule small {max-height:90px;overflow:auto;overflow-wrap:anywhere}
 .st-rule .truncate {overflow:hidden}
 .st-empty {display:grid;justify-items:center;padding:60px 4px;text-align:center;color:var(--ink-secondary)}
 .st-body progress {accent-color:var(--forest)}

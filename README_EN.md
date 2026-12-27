@@ -188,10 +188,12 @@ cd frontend
 npm ci
 npm run dev
 
-# 3. Full backend test suite (238 tests)
+# 3. In a separate terminal, set FINDEX_DATA_DIR to a temporary directory before testing
 cd backend
 pytest -v
 ```
+
+The v1.8.0 Windows run passed 296 tests and skipped one directory symlink test. The production main bundle was 481.61 kB. With Playwright and Chrome installed, run `python scripts/check_folder_browser.py` from the repository root to exercise navigation, filters, exports and undo at 1360px and 390px using a temporary index and sample files.
 
 ---
 
@@ -246,10 +248,11 @@ findex/
 │   ├── desktop.py              # Native Windows WebView2 desktop launcher
 │   ├── requirements.txt
 │   ├── app/                    # FastAPI app, SQLite FTS5 DB, MCP server & 19 tools, SSE hub, discovery, previews, undo
-│   └── tests/                  # 14 test modules, 238 automated tests
+│   └── tests/                  # 23 test modules, 297 automated tests
 ├── frontend/
 │   └── src/                    # React 19 + Tailwind v4 workbench UI + Agent MCP Workbench & Proposal Inbox
 ├── scripts/
+│   ├── check_folder_browser.py # Isolated folder navigation checks with Playwright and Chrome
 │   └── create_mcp_benchmark_vault.py  # Reproducible 200-file messy vault generator for demos & benchmarks
 └── docs/
     ├── MCP_ARCHITECTURE.md     # MCP Agent workbench architecture & API contract
@@ -259,6 +262,14 @@ findex/
 ```
 
 ---
+
+## v1.8.0 · Browse indexed folders
+
+Select a mount in the sidebar, then open a subfolder or use the breadcrumb trail to return to any parent. The drive icon jumps to the mount root. Folders are ordered by size. Each shows the number and total size of matching entries throughout its branch.
+
+- **含子目录** includes descendants by default. **仅当前层** lists only files and folded projects directly in the current folder. Matching subfolders stay available for navigation. Browsing uses a read-only index snapshot and never triggers a scan. Empty folders, missing entries and branches without matches are omitted.
+- **Saved searches** remember the path and depth setting. Cross-page selection, batch edits, CSV inventories and mirror previews use the same scope. For example, selecting entries in `docs` leaves `docs-2026` untouched.
+- In **Space analysis → Top 10 top-level folders**, choose a folder to see its entire branch. Choose **（根目录）** to see only entries directly under the mount root.
 
 ## v1.7 · Missing records and annotation recovery
 

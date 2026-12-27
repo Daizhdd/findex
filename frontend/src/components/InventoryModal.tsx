@@ -92,7 +92,7 @@ export function InventoryModal({ state, total, selected, label, onClose, onDone 
             </button>
           )}
         </div>
-        <div className="p-3 rounded-xl bg-[var(--bg-canvas)]">
+        <div className="p-3 rounded-xl break-all bg-[var(--bg-canvas)]">
           <b>
             {label} · {count.toLocaleString()} 项
           </b>

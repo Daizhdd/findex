@@ -5,6 +5,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
+from .folder_browser import normalize_folder
+
 
 SyncMode = Literal["realtime", "interval", "manual"]
 
@@ -79,13 +81,32 @@ class EntryFilters(FileConstraints):
         return self
 
 
-class EntrySearch(EntryFilters):
+class FolderQuery(EntryFilters):
     q: str = ""
     category: str | None = None
-    mount_id: int | None = None
     tag_id: int | None = None
     collection_id: int | None = None
     starred: bool | None = None
+    folder: str = ""
+    folder_recursive: bool = True
+
+    @field_validator("folder")
+    @classmethod
+    def validate_folder(cls, value: str) -> str:
+        return normalize_folder(value)
+
+
+class EntryScope(FolderQuery):
+    mount_id: int | None = None
+
+    @model_validator(mode="after")
+    def check_mount(self) -> EntryScope:
+        if self.mount_id is None and (self.folder or not self.folder_recursive):
+            raise ValueError("子目录筛选需要指定挂载目录")
+        return self
+
+
+class EntrySearch(EntryScope):
     sort_by: Literal["mtime", "size", "name", "category"] = "mtime"
     sort_dir: Literal["asc", "desc"] = "desc"
     limit: int = Field(default=120, ge=1, le=500)
@@ -149,16 +170,10 @@ class SmartCollectionUpdate(BaseModel):
     rules: SmartCollectionRules | None = None
 
 
-class MirrorExportRequest(EntryFilters, extra="forbid"):
+class MirrorExportRequest(EntryScope, extra="forbid"):
     target_dir: str = Field(..., min_length=1)
     mode: Literal["shortcut", "hardlink"] = "shortcut"
     group_by: Literal["category", "flat", "tag"] = "category"
-    collection_id: int | None = None
-    category: str | None = None
-    mount_id: int | None = None
-    q: str = ""
-    tag_id: int | None = None
-    starred: bool | None = None
     entry_ids: list[int] | None = None
     clean_previous: bool = True
     preview: bool = False
