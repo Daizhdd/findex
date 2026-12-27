@@ -2,6 +2,7 @@ import type { SyncMode } from './components/MountSyncModeControl'
 import type { AgentSummary } from './components/agentTypes'
 
 export interface TagItem {
+  auto_rule_count?: number
   id: number
   name: string
   color: string

@@ -201,6 +201,7 @@ def _summarize_project_dir(
 def refresh_modified(db: Database, mount_id: int, paths: set[Path]) -> bool:
     """Fast path for edits to known regular files. Structural changes require reconciliation."""
     from .actions import ensure_entry_safe_path
+    from .auto_tag_rules import apply_scan
 
     with db.scan_lock(mount_id):
         mount = db.get_mount(mount_id)
@@ -237,6 +238,7 @@ def refresh_modified(db: Database, mount_id: int, paths: set[Path]) -> bool:
             conn.execute("BEGIN IMMEDIATE")
             conn.executemany("UPDATE entries SET size=?,mtime=?,ctime=?,file_key=?,quick_hash=?,"
                              "full_hash='',indexed_at=? WHERE id=?", updates)
+            apply_scan(db, conn, mount_id, {row["path"] for row in rows})
             conn.execute("UPDATE mounts SET total_size=total_size+?,last_scan_attempt_at=?,last_scanned_at=? "
                          "WHERE id=?", (delta, now, now, mount_id))
         return True

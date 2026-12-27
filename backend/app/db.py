@@ -11,12 +11,12 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from weakref import WeakValueDictionary
 
 from .batch_undo import BatchField, BatchUndo, UNDO_SECONDS, snapshot
 from .ai.schema import SCHEMA as AI_SCHEMA
-from . import content_search, han_search
+from . import auto_tag_rules, content_search, han_search
 from .config import DB_PATH, DEFAULT_SMART_COLLECTIONS
 from .folder_browser import folder_predicates
 from .pinyin import build_search_pinyin, normalize_query_tokens, to_pinyin_abbr, to_pinyin_full
@@ -91,6 +91,21 @@ CREATE TABLE IF NOT EXISTS entry_tags (
 );
 
 CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id, entry_id);
+
+CREATE TABLE IF NOT EXISTS auto_tag_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
+    rules_json TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    last_run_at REAL,
+    last_matched INTEGER,
+    last_added INTEGER,
+    last_mount_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_auto_tag_rules_tag ON auto_tag_rules(tag_id);
 
 CREATE TABLE IF NOT EXISTS auto_tag_routes (
     original TEXT PRIMARY KEY,
@@ -646,6 +661,7 @@ class Database:
                 )
             if auto_tags:
                 self._apply_auto_tags(conn, mount_id, auto_tags)
+            auto_tag_rules.apply_scan(self, conn, mount_id, seen_paths if error_count else None)
             conn.execute(
                 """
                 UPDATE mounts SET
@@ -728,13 +744,17 @@ class Database:
 
     @contextmanager
     def _batch_write(
-        self, ids: list[int], field: BatchField, receipt: dict[str, Any] | None
+        self, ids: list[int] | Callable[[sqlite3.Connection], list[int]],
+        field: BatchField, receipt: dict[str, Any] | None
     ) -> Iterator[sqlite3.Connection]:
         # Publish the receipt only after commit, still under the writer lock.
         with self._lock:
             with self.connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")
-                before = snapshot(conn, ids, field) if receipt is not None else {}
+                # Resolve dynamic scopes inside the same write transaction as their undo snapshot.
+                dynamic = callable(ids)
+                selected = ids(conn) if dynamic else ids
+                before = snapshot(conn, selected, field) if receipt is not None else {}
                 if field == "annotations":
                     last_tag = conn.execute("SELECT COALESCE(MAX(id), 0) FROM tags").fetchone()[0]
                 yield conn
@@ -742,6 +762,9 @@ class Database:
                 if field == "annotations" and undo:
                     undo.created_tags = tuple(tuple(row) for row in conn.execute(
                         "SELECT id,name,color FROM tags WHERE id>?", (last_tag,)))
+            if dynamic and not selected and receipt is not None:
+                receipt.update(changed=0, undo_token=None, undo_seconds=0)
+                return  # A no-op rule run must not invalidate the last useful undo.
             self._batch_undo = undo if undo and undo.changes else None
             if receipt is not None:
                 receipt.update(
@@ -1309,7 +1332,8 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT t.*, COUNT(e.id) AS count
+                SELECT t.*, COUNT(e.id) AS count,
+                    (SELECT COUNT(*) FROM auto_tag_rules r WHERE r.tag_id=t.id) AS auto_rule_count
                 FROM tags t
                 LEFT JOIN entry_tags et ON et.tag_id = t.id
                 LEFT JOIN active_entries e ON e.id = et.entry_id
@@ -1328,7 +1352,8 @@ class Database:
             )
             row = conn.execute(
                 """
-                SELECT t.*, COUNT(e.id) AS count
+                SELECT t.*, COUNT(e.id) AS count,
+                    (SELECT COUNT(*) FROM auto_tag_rules r WHERE r.tag_id=t.id) AS auto_rule_count
                 FROM tags t
                 LEFT JOIN entry_tags et ON et.tag_id = t.id
                 LEFT JOIN active_entries e ON e.id = et.entry_id
@@ -1341,7 +1366,10 @@ class Database:
 
     def delete_tag(self, tag_id: int) -> bool:
         with self.connect() as conn:
-            cur = conn.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
+            cur = conn.execute(
+                "DELETE FROM tags WHERE id=? AND NOT EXISTS (SELECT 1 FROM auto_tag_rules WHERE tag_id=tags.id)",
+                (tag_id,),
+            )
             return cur.rowcount > 0
 
     def set_entry_tags(self, entry_id: int, tag_ids: list[int]) -> dict[str, Any] | None:
@@ -2281,7 +2309,10 @@ class Database:
                     "SELECT 1 FROM entry_tags WHERE tag_id = ? LIMIT 1", (int(tid),)
                 ).fetchone()
                 if not ref:
-                    conn.execute("DELETE FROM tags WHERE id = ?", (int(tid),))
+                    conn.execute(
+                        "DELETE FROM tags WHERE id=? AND NOT EXISTS "
+                        "(SELECT 1 FROM auto_tag_rules WHERE tag_id=tags.id)", (int(tid),)
+                    )
 
             public_stored = {k: v for k, v in stored.items() if not k.startswith("_")}
             public_stored["reverted_entries"] = restored_entries

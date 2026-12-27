@@ -49,6 +49,15 @@
 
 ---
 
+## v1.9.0 自定义本地自动打标
+
+在侧栏 **标签 → 自动规则 → 新建规则** 中，选择或新建目标标签。比如选中「资料盘」下的 `财务/报表`，填写扩展名 `xlsx, pdf`，文件名包含「季度」，就能给这些档案补上「待核对」。
+
+- 不同条件需同时满足，分类和扩展名可分别多选。还可按相对路径关键词、字节数上下限、文件或折叠工程筛选。子目录必须绑定挂载目录，取消「含下级子目录」后仅匹配当前层。
+- **预览命中** 只查本机索引，列出总命中、待补标、已跳过及最多 12 条样例。规则不读取文件正文，不调用云端 API。停用目录和失联档案不参与匹配。
+- **保存规则** 后，启用的规则会在扫描时补标。需要立即处理存量档案时，选择 **保存并补标**、**立即运行** 或 **运行全部启用规则**。同一档案的同一标签只补一次，已有手工标签保持原样。
+- 手动补标后 60 秒内可按 `Ctrl + Z` 撤销最近一批。撤销不会停用规则，后续扫描可能再次补标。停用或删除规则会保留已有标签。标签合并和撤销会同步调整规则指向，仍被规则引用的标签不能直接删除。
+
 ## v1.8.0 按挂载目录逐层浏览
 
 在侧栏选择挂载目录，点击子目录卡片进入下一层。点击路径上的任一级可返回，左侧硬盘图标可直达根目录。卡片按占用从大到小排列，显示该分支中符合搜索和筛选条件的档案数与总大小。
@@ -261,7 +270,9 @@ cd backend
 pytest -v
 ```
 
-v1.8.0 在 Windows 上实测 296 项通过，1 项目录符号链接用例跳过。前端生产构建主包 481.61 kB。安装 Playwright 和 Chrome 后，可在仓库根目录运行 `python scripts/check_folder_browser.py`，使用临时索引和样本文件验证 1360px 与 390px 布局下的目录导航、筛选、导出及撤销。
+v1.9.0 在 Windows 上实测 321 项通过，1 项目录符号链接权限用例跳过。前端生产构建主包 482.47 kB。安装 Playwright 和 Chrome 后，在仓库根目录运行 `python scripts/check_auto_tag_rules.py`，用临时索引与样本验证 1360px 和 390px 下的规则编辑、预览、补标、撤销、重扫与文件时间戳。目录导航检查可运行 `python scripts/check_folder_browser.py`。
+
+本轮验证覆盖源码和前端生产构建，未单独打包或覆盖 `dist/Findex.exe`。待合入 `main` 后统一打包。
 
 ---
 
@@ -319,6 +330,7 @@ findex/
 │   │   ├── main.py             # FastAPI 路由、缩略图缓存、流式预览与静态托管
 │   │   ├── config.py           # 冻结/便携路径、工程指纹与 27 项全盘降噪黑名单
 │   │   ├── db.py               # SQLite Schema、FTS5 Trigram 全文索引与智能合集查询
+│   │   ├── auto_tag_rules.py   # 本地自动打标、试跑与批量补标
 │   │   ├── folder_browser.py   # 只读索引目录汇总、相对路径校验和子目录筛选
 │   │   ├── discovery.py        # 本机常用个人目录与非系统数据盘探测及重叠分析
 │   │   ├── scan_jobs.py        # 后台异步批量收纳队列、实时进度与安全取消
@@ -336,13 +348,14 @@ findex/
 │   │   ├── runtime_state.py    # 回环 Token 运行发现、ACL 保护与 SSE 事件总线
 │   │   ├── watcher.py          # 实时监听 / 定时增量 / 仅手动三模式同步调度器
 │   │   └── actions.py          # 默认打开、资源管理器定位、目录浏览与镜像导出
-│   └── tests/                  # 23 个测试模块、297 项自动化测试
+│   └── tests/                  # 24 个测试模块、322 项自动化测试
 ├── frontend/
 │   └── src/
 │       ├── App.tsx             # 工作台主控、SSE 实时联动、批量撤销与全局快捷键
 │       ├── hooks/              # useAgentEvents（SSE 防抖/乱序过滤）与 useMultiSelect
 │       └── components/         # AgentWorkbenchModal / AgentProposalCard / DiscoveryModal / ScanJobBanner / CollectionModal / OfficePreview / ZipPreview / HealthView 等
 ├── scripts/
+│   ├── check_auto_tag_rules.py # 隔离自动规则实测（Playwright + Chrome）
 │   ├── check_folder_browser.py # 隔离目录导航实测（Playwright + Chrome）
 │   └── create_mcp_benchmark_vault.py  # 200 文件杂乱靶场生成器（演示与多模型横评）
 └── docs/

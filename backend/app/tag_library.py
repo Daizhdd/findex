@@ -73,7 +73,11 @@ def _snapshot(conn, ids, names):
         for r in conn.execute("SELECT id,name,params FROM saved_searches ORDER BY id")
         if json.loads(r["params"]).get("tag_id") in ids
     ]
-    return tags, links, routes, rules, saved
+    custom = list(map(tuple, conn.execute(
+        "SELECT id,tag_id,name,enabled,rules_json,updated_at FROM auto_tag_rules "
+        "WHERE tag_id IN (SELECT value FROM json_each(?)) ORDER BY id", args,
+    )))
+    return tags, links, routes, rules, saved, custom
 
 
 def _digest(data):
@@ -102,7 +106,10 @@ def _plan(conn, source, body):
     ids = sorted({source, dest["id"]})
     names = sorted({old["name"], name})
     state = _snapshot(conn, ids, names)
-    _, links, routes, rules, saved = state
+    _, links, routes, rules, saved, custom = state
+    auto_rules = [title for _, tid, title, *_ in custom if tid == source]
+    if body.action == "delete" and auto_rules:
+        raise HTTPException(409, f"此标签被 {len(auto_rules)} 条自定义自动规则引用，请先更换目标标签或合并。")
     linked = {eid for tid, eid, *_ in links if tid == source}
     overlap = {eid for tid, eid, *_ in links if tid != source} & linked
     collections = [
@@ -119,6 +126,8 @@ def _plan(conn, source, body):
         "affected": len(linked),
         "overlap": len(overlap),
         "collections": collections,
+        "auto_rules": auto_rules,
+        "auto_rule_count": len(auto_rules),
         "searches": searches,
         "destination": dest["id"],
         "revision": _digest([source, body.model_dump(exclude={"revision"}), state]),
@@ -128,7 +137,7 @@ def _plan(conn, source, body):
 
 def _apply(conn, source, body, plan, state):
     old, name, dest = plan["old"], plan["name"], plan["destination"]
-    _, _, _, rules, saved = state
+    _, _, _, rules, saved, _ = state
     if body.action == "delete":
         conn.execute("DELETE FROM tags WHERE id=?", (source,))
         return
@@ -150,6 +159,9 @@ def _apply(conn, source, body, plan, state):
         )
         conn.execute(
             "UPDATE auto_tag_routes SET tag_id=? WHERE tag_id=?", (dest, source)
+        )
+        conn.execute(
+            "UPDATE auto_tag_rules SET tag_id=?,updated_at=? WHERE tag_id=?", (dest, time.time(), source)
         )
         for sid, _, raw in saved:
             params = json.loads(raw)
@@ -179,7 +191,7 @@ def _apply(conn, source, body, plan, state):
 
 
 def _restore(conn, ids, before):
-    tags, links, routes, rules, saved = before
+    tags, links, routes, rules, saved, custom = before
     # Restore only the two tag IDs covered by the verified post-edit state.
     for tid, name, color, created in tags:
         conn.execute(
@@ -187,6 +199,10 @@ def _restore(conn, ids, before):
             "DO UPDATE SET name=excluded.name,color=excluded.color",
             (tid, name, color, created),
         )
+    conn.executemany(
+        "UPDATE auto_tag_rules SET tag_id=?,updated_at=? WHERE id=?",
+        ((tid, updated, rid) for rid, tid, _, _, _, updated in custom),
+    )
     for tid in ids:
         conn.execute("DELETE FROM entry_tags WHERE tag_id=?", (tid,))
         conn.execute("DELETE FROM auto_tag_routes WHERE tag_id=?", (tid,))

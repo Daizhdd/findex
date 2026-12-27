@@ -20,6 +20,7 @@ type Plan = {
   overlap: number
   collections: string[]
   searches: string[]
+  auto_rules: string[]
 }
 export type TagUndo = {
   token: string
@@ -63,7 +64,7 @@ export function TagLibrary({ tags, focus, undo, onUpdate, onClose }: Props) {
     action === 'merge'
       ? !!target
       : action === 'delete'
-        ? !!current && !current.count
+        ? !!current && !current.count && !current.auto_rule_count
         : !!name.trim() && (!id || name.trim() !== current?.name || color !== current?.color)
   const reset = () => {
     setError('')
@@ -287,6 +288,9 @@ export function TagLibrary({ tags, focus, undo, onUpdate, onClose }: Props) {
                   <p>重复关联只保留一份，优先保留手工标记。原标签名会移除。</p>
                 </>
               )}
+              {!!current?.auto_rule_count && (
+                <p>被 {current.auto_rule_count} 条自定义自动规则引用。合并时会同步更换目标标签，直接删除前需先解除引用。</p>
+              )}
               {action === 'delete' && (
                 <p>
                   {current?.count
@@ -312,6 +316,7 @@ export function TagLibrary({ tags, focus, undo, onUpdate, onClose }: Props) {
                     涉及 {plan.affected} 条关联
                     {action === 'merge' ? '，其中 ' + plan.overlap + ' 条重复' : ''}
                   </p>
+                  <p>自定义自动规则 · {plan.auto_rules.length} 条 {plan.auto_rules.join('、')}</p>
                   <p>相关智能合集 · {plan.collections.join('、') || '无'}</p>
                   <p>相关常用搜索范围 · {plan.searches.join('、') || '无'}</p>
                   {action !== 'delete' && <p>会同步更新关联规则。搜索框中手写的关键词保持原样。</p>}
