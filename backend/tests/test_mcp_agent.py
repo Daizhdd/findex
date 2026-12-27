@@ -89,10 +89,36 @@ def test_agent_status_and_overview_summary(workspace) -> None:
 
     status = client.get("/api/agent/status").json()
     assert status["server_name"] == "findex"
-    assert len(status["tools"]) == len(MCP_TOOLS_CATALOG)
+    assert status["server_version"] == "2.0.0"
+    assert len(status["tools"]) == len(MCP_TOOLS_CATALOG) == 21
     assert all(t["level"] in {"L1", "L2", "L3"} for t in status["tools"])
     assert "mcpServers" in status["client_configs"]["mcp_json"]
     assert "claude mcp add" in status["client_configs"]["claude_code_cli"]
+
+
+def test_v2_l1_families_and_local_rules(workspace):
+    db, mid = workspace["db"], workspace["mount"]["id"]
+    (workspace["src"] / "notes_v2.md").write_text("new")
+    scan_mount(db, mid)
+    tag = db.create_tag("资料核对")
+    rule = workspace["client"].post("/api/auto-tag-rules", headers=SAME_ORIGIN, json={
+        "name": "文档", "tag_id": tag["id"], "enabled": False, "rules": {"exts": [".md"]},
+    }).json()
+    server = FindexMcpServer(db_path=db.db_path, data_dir=db.db_path.parent, enable_live_proxy=False)
+    before = db.query_entries()[0], db.list_activities()
+    names = {"findex_get_version_families", "findex_list_auto_tag_rules"}
+    specs = [t for t in MCP_TOOLS_CATALOG if t["name"] in names]
+    assert len(specs) == 2 and all(t["level"] == "L1" and t["annotations"]["readOnlyHint"] for t in specs)
+    result = server.call_tool("findex_get_version_families", {"mount_id": mid, "q": "notes", "limit": 1})
+    assert result["total"] == 1 and result["total_files"] == 2
+    family = result["items"][0]
+    assert family["stem"] == "notes" and family["members"][0]["is_latest"]
+    assert all("note" not in e and "path" not in e for e in family["members"])
+    rules = server.call_tool("findex_list_auto_tag_rules", {})
+    assert rules["total"] == 1
+    item = rules["rules"][0]
+    assert item["id"] == rule["id"] and not item["enabled"] and item["tag_name"] == tag["name"]
+    assert before == (db.query_entries()[0], db.list_activities())
 
 
 def test_internal_token_security_boundary(workspace) -> None:

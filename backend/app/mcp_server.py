@@ -259,6 +259,7 @@ class FindexMcpServer:
                         "拾序 · Findex 是零侵入本地文件索引与整理操作台。"
                         "请优先调用 findex_get_overview / findex_search_entries 定位文件，"
                         "调用 findex_read_file_preview 安全只读摘录，"
+                        "用 findex_get_version_families 查询版本候选，findex_list_auto_tag_rules 查看本地规则，"
                         "整理时使用 findex_batch_tag / findex_batch_note / findex_submit_organization_plan。"
                         "严禁触碰或删除原始文件。"
                     ),

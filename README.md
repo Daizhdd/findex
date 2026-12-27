@@ -27,7 +27,7 @@
   <a href="https://github.com/Daizhdd/findex/actions/workflows/checks.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/Daizhdd/findex/checks.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
   </a>
-  <img src="https://img.shields.io/badge/MCP-19%20Tools%20%28stdio%29-7C3AED?style=flat-square" alt="MCP 19 Tools" />
+  <img src="https://img.shields.io/badge/MCP-21%20Tools%20%28stdio%29-7C3AED?style=flat-square" alt="MCP 21 Tools" />
   <img src="https://img.shields.io/badge/Python-3.11+-2B6294?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/FastAPI-Backend-2D7554?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-C5522D?style=flat-square&logo=react&logoColor=white" alt="React 19" />
@@ -48,6 +48,18 @@
 </div>
 
 ---
+
+## v2.0.0 版本家族、只读对比与命令面板
+
+一份合同从「合同_初稿.docx」改到「合同_v2.3.docx」，又以「合同_最终版.docx」发给客户。打开侧栏 **版本家族**，即使三份文件分散在不同挂载目录，也能沿时间线核对。
+
+1. **找到版本**。按挂载目录、分类筛选，或用文件名、家族名、路径查找。家族来自本机索引快照，只含已启用目录中仍在索引的单文件。先去掉常见日期、版号和阶段词，再按主干名与扩展名归组。推荐顺序按修改时间、大小、索引 ID 降序排列，历史占用合计其余版本的逻辑大小。
+2. **核对差异**。任选两份点「只读对比」，可以交换顺序或只看变化。文本和 CSV/TSV 使用前 64 KiB，Word、Excel、PowerPoint 使用快览可见文字与表格值，每侧最多 400 行，超限有提示。其他格式可核对路径、大小、时间与整理记录。文件名和快速指纹只能作为线索，大于 64 KiB 的文件中间部分可能不同。
+3. **标记当前版**。「一键标记」给推荐版加星并追加「当前版本」，给其余版本追加「历史版本」。右侧箭头可手动选择当前版、修改标签名或留空跳过。已有标记保留，最近一批 60 秒内可用 `Ctrl + Z` 撤销。整个过程不会移动、删除或改写原文件。
+
+在工作台按 **`Ctrl / Cmd + K`**，输入「版本」「规则」「space」等关键词，或按目录、合集、标签、常用搜索和文件名直达。上下键选择，回车执行，`Esc` 关闭。档案检索最多显示 6 项，选中后打开快览。
+
+**MCP Server 2.0** 保留原有 19 个工具，新增 `findex_get_version_families` 和 `findex_list_auto_tag_rules` 两个 L1 只读工具。升级后重连客户端即可刷新工具列表。详见 [MCP 工具与接口契约](./docs/MCP_ARCHITECTURE.md)。
 
 ## v1.9.0 自定义本地自动打标
 
@@ -138,7 +150,7 @@ Windows 版双击托盘图标可恢复窗口，右键可选关闭驻留或登录
 | **实时同步** | 文件变动后需手动重跑 | **内置 Watchdog 监听，本机增删改自动同步** |
 | **资源管理器浏览** | 强行改写原目录结构 | **先预览再导出 `.lnk` 快捷方式 / 硬链接镜像目录** |
 | **运行形态** | 依赖复杂环境或常驻重型客户端 | **支持单文件便携 Windows EXE（WebView2 原生窗口）与本地 Web 双模式** |
-| **AI Agent 协作** | 直接开终端扫盘烧 Token 且有误删风险 | **内置标准 MCP Server（`Findex.exe --mcp`），19 个分级安全工具 + 桌面实时联动 + 人类审批提案箱** |
+| **AI Agent 协作** | 直接开终端扫盘烧 Token 且有误删风险 | **内置标准 MCP Server（`Findex.exe --mcp`），21 个分级安全工具 + 桌面实时联动 + 人类审批提案箱** |
 
 ---
 
@@ -147,7 +159,7 @@ Windows 版双击托盘图标可恢复窗口，右键可选关闭驻留或登录
 `v1.0.0` 内置零依赖标准 **MCP（Model Context Protocol）JSON-RPC 2.0 over stdio** 服务端，单个便携 **`Findex.exe`** 同时兼任桌面工作台与 MCP Server（`Findex.exe --mcp` / `python -m app.mcp_server`），可无缝接入 **Claude Code / Cursor / T3 Code / Antigravity / Codex** 等任意支持 MCP 的客户端：
 
 - **三级安全权限模型（绝不越权删改原文件）**：
-  - **L1 只读感知（10 工具）**：毫秒 FTS5 检索、Office（`.docx/.xlsx/.pptx`）/ ZIP / 代码 / 折叠工程 `README` 只读摘录（自动截断省 90% Token、严格阻断符号链接越界与禁用目录）、SHA-256 精确查重与体检总览。
+  - **L1 只读感知（12 工具）**：毫秒 FTS5 检索、Office（`.docx/.xlsx/.pptx`）/ ZIP / 代码 / 折叠工程 `README` 只读摘录（自动截断省 90% Token、严格阻断符号链接越界与禁用目录）、SHA-256 精确查重、体检总览、版本时间线和本地自动打标规则查询。
   - **L2 零侵入整理（7 工具）**：批量打标、批量写入一句话摘要备注（同步刷新中文拼音与 FTS5）、批量星标、创建/更新智能合集、无损镜像只读预览，每步写入自动记录审计日志并支持 **60 秒 `Ctrl + Z` / `findex_undo_last_batch` 一键撤销**。
   - **L3 人类审批提案箱（2 工具）**：Agent 可将成套归类、建合集与重复副本待复核方案通过 `findex_submit_organization_plan` 推送到桌面界面，用户点「一键采纳」或「驳回」；已采纳提案支持**文件身份校验 + 字段级冲突保护回滚**（绝不覆盖后续人工修改的无关字段或已修改字段）。
 - **桌面端实时 SSE 联动**：桌面窗口运行中时，MCP 通过受本机权限保护的回环 Token 代理连接桌面服务（禁系统代理、禁 3xx 重定向、写操作 `request_id` 持久化幂等防重放），你在桌面窗口可**实时看到 Agent 打标、写摘要、建合集与弹出提案红点角标**；桌面关闭时无缝降级直连便携 `data/findex.db`。
@@ -270,7 +282,7 @@ cd backend
 pytest -v
 ```
 
-v1.9.0 在 Windows 上实测 321 项通过，1 项目录符号链接权限用例跳过。前端生产构建主包 482.47 kB。安装 Playwright 和 Chrome 后，在仓库根目录运行 `python scripts/check_auto_tag_rules.py`，用临时索引与样本验证 1360px 和 390px 下的规则编辑、预览、补标、撤销、重扫与文件时间戳。目录导航检查可运行 `python scripts/check_folder_browser.py`。
+v2.0.0 在 Windows 上通过 360 项测试，跳过 1 项需要目录符号链接权限的用例。前端生产主包 485.63 kB。构建前端并安装 Playwright 与 Chrome 后，在仓库根目录运行 `python scripts/check_v2_release.py`，用临时索引在 1360px 和 390px 验证版本归组、文本和 Word 差异、标记与撤销、命令跳转、快览、主题和原始文件及目录的修改时间。自动规则与目录导航分别用 `scripts/check_auto_tag_rules.py` 和 `scripts/check_folder_browser.py` 验证。
 
 本轮验证覆盖源码和前端生产构建，未单独打包或覆盖 `dist/Findex.exe`。待合入 `main` 后统一打包。
 
@@ -280,7 +292,8 @@ v1.9.0 在 Windows 上实测 321 项通过，1 项目录符号链接权限用例
 
 | 快捷键 | 功能说明 |
 | :--- | :--- |
-| `/` 或 `Ctrl + K` | 聚焦搜索框，按文件名、拼音全拼/首字母、路径、备注或标签搜索 |
+| `Ctrl / Cmd + K` | 打开或关闭命令面板，上下键选择，回车执行，Esc 关闭 |
+| `/` | 聚焦搜索框，按文件名、拼音全拼/首字母、路径、备注或标签搜索 |
 | `Ctrl + B` | 展开或收起侧边栏 |
 | `Enter` | 搜索结果加载后从搜索框跳至首项；聚焦文件时打开详情面板 |
 | 方向键、`Home` / `End` | 在网格或列表中移动焦点，或跳至首项 / 末项 |
@@ -343,7 +356,7 @@ findex/
 │   │   ├── excel_formats.py    # Excel 日期/百分比/金额易读格式化转换
 │   │   ├── zip_preview.py      # ZIP 中央目录只读解析与 GBK 兼容
 │   │   ├── batch_undo.py       # 批量收藏/打标/备注 60 秒撤销与冲突保护
-│   │   ├── agent_service.py    # 19 个 L1/L2/L3 MCP 工具与安全只读内容摘录
+│   │   ├── agent_service.py    # 21 个 L1/L2/L3 MCP 工具与安全只读内容摘录
 │   │   ├── mcp_server.py       # 零依赖标准 JSON-RPC 2.0 over stdio MCP 服务
 │   │   ├── runtime_state.py    # 回环 Token 运行发现、ACL 保护与 SSE 事件总线
 │   │   ├── watcher.py          # 实时监听 / 定时增量 / 仅手动三模式同步调度器
@@ -386,6 +399,7 @@ findex/
 - [x] API 智能摘要、建议标签、可选自动采纳和批次撤销
 - [x] 双字中文索引、独立搜索快照、已索引文件修改事件增量同步
 - [x] 按目录建立本机正文索引、常用搜索、跨页全选、批量备注预览与撤销
+- [x] 版本家族与只读差异对比、全局命令面板、MCP Server 2.0（21 个工具）
 
 ---
 

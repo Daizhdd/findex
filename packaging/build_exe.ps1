@@ -74,6 +74,8 @@ $PyInstallerArgs = @(
     "--collect-submodules", "watchdog",
     "--hidden-import", "app.mcp_server",
     "--hidden-import", "app.agent_service",
+    "--hidden-import", "app.version_families",
+    "--hidden-import", "app.auto_tag_rules",
     "--hidden-import", "app.runtime_state",
     "--exclude-module", "pytest",
     "--exclude-module", "httpx",

@@ -31,6 +31,8 @@ const TagLibrary = lazy(() => import('./components/TagLibrary').then(m => ({defa
 const InventoryModal = lazy(() => import('./components/InventoryModal').then(m => ({default:m.InventoryModal})))
 const SpaceReport = lazy(() => import('./components/SpaceReport').then(m => ({default:m.SpaceReport})))
 const FolderBrowser = lazy(() => import('./components/FolderBrowser'))
+const VersionFamiliesView = lazy(() => import('./components/VersionFamiliesView'))
+const CommandPalette = lazy(() => import('./components/CommandPalette'))
 const MirrorModal = lazy(() => import('./components/MirrorModal').then(m => ({default: m.MirrorModal})))
 const TransferModal = lazy(() => import('./components/TransferModal').then(m => ({default:m.TransferModal})))
 const MissingModal = lazy(() => import('./components/MissingModal').then(m => ({default:m.MissingModal})))
@@ -97,6 +99,8 @@ export default function App() {
   const [transfer,setTransfer]=useState<{mid?:number}|null>(null)
   const [missing,setMissing]=useState<{mid?:number}|null>(null)
   const [showRules, setShowRules] = useState(false)
+  const [commands, setCommands] = useState(false)
+  const [jumpId, setJumpId] = useState<number | null>(null)
   const [tagUndo,setTagUndo] = useState<TagUndo|null>(null)
   const [inventory,setInventory] = useState<{state:SearchState;total:number;selected:number[];label:string}|null>(null)
   const [noteIds,setNoteIds] = useState<number[]|null>(null)
@@ -194,7 +198,7 @@ export default function App() {
     : undefined
   const { entries, totalEntries, listError, loadingEntries, refresh, loadMore, queryKey, revision: entryRevision } =
     useEntries(activeNav, debouncedSearch, filters, sortBy, sortDir, indexVersion, activeCollection?.rules)
-  const health = activeNav.type === 'health' || activeNav.type === 'space'
+  const health = activeNav.type === 'health' || activeNav.type === 'space' || activeNav.type === 'versions'
 
   const orderedIds = useMemo(() => entries.map((e) => e.id), [entries])
   const multiSelect = useMultiSelect(orderedIds, {pruneOnChange:!crossPage})
@@ -316,12 +320,14 @@ export default function App() {
     const local = decision && event.proposal_id === decision.id && event.event_type === 'agent_proposal_' + decision.status
     if (event.message && !local) notify(event.message)
     if (event.undo_token) {
-      setUndo({
-        token: event.undo_token,
+      const token = event.undo_token
+      const expires = Date.now() + (event.undo_seconds ?? 60) * 1000
+      setUndo(current => current?.token === token ? current : {
+        token,
         message: event.message,
-        expires: Date.now() + (event.undo_seconds ?? 60) * 1000,
+        expires,
       })
-    } else if (event.event_type === 'agent_undo' || event.event_type.startsWith('agent_batch_')) {
+    } else if (event.event_type === 'agent_undo' || event.event_type === 'batch_undo' || event.event_type.startsWith('agent_batch_')) {
       setUndo(null)
     }
   }, () => queueAgentRefresh(true, true))
@@ -544,7 +550,9 @@ export default function App() {
       notify(message)
       return
     }
-    setUndo({ token: result.undo_token, message, expires: Date.now() + result.undo_seconds * 1000 })
+    const token = result.undo_token
+    const expires = Date.now() + result.undo_seconds * 1000
+    setUndo(current => ({ token, message, expires: current?.token === token ? current.expires : expires }))
   }, [notify])
 
   useEffect(() => {
@@ -620,7 +628,28 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !missing && !transfer && !showRules && !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  // Wait for the global search page before selecting an entry outside the previous scope.
+  useEffect(() => {
+    if (jumpId === null || loadingEntries) return
+    const entry = entries.find(e => e.id === jumpId)
+    setJumpId(null)
+    if (entry) openQuickLook(entry)
+    else notify(listError || '索引已变化，请重新搜索该档案')
+  }, [jumpId, entries, loadingEntries, listError, openQuickLook, notify])
+
+  const workbench = !missing && !transfer && !showRules && !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal
+  const shortcutsEnabled = workbench && !commands && !quickLookEntry && !mobileNav
+  useEffect(() => {
+    const toggle = (e: KeyboardEvent) => {
+      if (e.isComposing || e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return
+      e.preventDefault()
+      if (e.repeat || !workbench || document.querySelector('.fx-diff[open], .fx-form[open]')) return
+      setMobileNav(false)
+      setCommands(value => !value)
+    }
+    window.addEventListener('keydown', toggle)
+    return () => window.removeEventListener('keydown', toggle)
+  }, [workbench])
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -695,6 +724,7 @@ export default function App() {
   const busy = search.trim() !== debouncedSearch.trim() || loadingEntries
   const headerMeta = useMemo(() => {
     if (activeNav.type === 'space') return { title: '空间分析', subtitle: '按索引中的逻辑大小统计，点击查看对应档案' }
+    if (activeNav.type === 'versions') return { title: '版本家族', subtitle: '按文件名和扩展名归组，推荐顺序以修改时间为准' }
     if (activeNav.type === 'health') return { title: '无损体检', subtitle: '重复文件、空间占用和受保护工程' }
 
     let title = '全部档案'
@@ -760,7 +790,7 @@ export default function App() {
           onSelectNav={(nav) => {
             setMobileNav(false)
             setActiveNav(nav)
-            if (nav.type === 'health' || nav.type === 'space') setSelectedEntry(null)
+            if (nav.type === 'health' || nav.type === 'space' || nav.type === 'versions') setSelectedEntry(null)
           }}
           onOpenMountModal={addMount}
           onOpenDiscoveryModal={openDiscovery}
@@ -779,6 +809,7 @@ export default function App() {
 
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <TopBar
+          onCommands={() => setCommands(true)}
           title={headerMeta.title}
           subtitle={headerMeta.subtitle}
           search={search}
@@ -882,6 +913,15 @@ export default function App() {
             )}
             {!overview ? (
               !overviewError && <Loading label="正在连接本地索引" />
+            ) : activeNav.type === 'versions' ? (
+              <Suspense fallback={<Loading label="正在归组版本档案" />}>
+                <VersionFamiliesView data={overview} revision={entryRevision} onMarked={result => {
+                  if (result.changed) {
+                    showReceipt('标记版本', result.updated, result)
+                    void refreshAll()
+                  } else notify('所选标记已存在')
+                }} />
+              </Suspense>
             ) : activeNav.type === 'space' ? (
               <Suspense fallback={<Loading label="正在汇总索引" />}>
                 <SpaceReport
@@ -995,7 +1035,7 @@ export default function App() {
           {selectedEntry && (
             <DetailDrawer
               key={selectedEntry.id}
-              covered={Boolean(quickLookEntry) || showAgent || !!aiIds || !!toolsTab || !!noteIds || showTags || !!inventory}
+              covered={commands || Boolean(quickLookEntry) || showAgent || !!aiIds || !!toolsTab || !!noteIds || showTags || !!inventory}
               onAnalyze={() => setAiIds([selectedEntry.id])}
               entry={selectedEntry}
               allTags={overview?.tags || []}
@@ -1044,6 +1084,28 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {commands && <Suspense fallback={null}>
+        <CommandPalette data={overview} saved={saved} theme={theme} onClose={() => setCommands(false)}
+          onExecute={() => {
+            setCommands(false)
+            setQuickLookEntry(null)
+            setSelectedEntry(null)
+            multiSelect.clearSelection()
+          }}
+          onApply={applySearch}
+          onNavigate={(nav, query = '', entryId) => {
+            applySearch({ nav, search: query, filters: {}, sortBy, sortDir })
+            setJumpId(entryId ?? null)
+          }}
+          sortBy={sortBy} sortDir={sortDir}
+          actions={{
+            rules: () => setShowRules(true), tags: () => setShowTags(true),
+            search: () => setToolsTab('find'), index: () => setToolsTab('index'), saved: () => setToolsTab('saved'),
+            transfer: () => setTransfer({}), missing: () => setMissing({}), ai: () => setAiIds([]),
+            agent: () => setShowAgent(true), discovery: openDiscovery,
+            theme: () => setTheme(theme === 'light' ? 'dark' : 'light'),
+          }} />
+      </Suspense>}
       <Suspense fallback={null}>
         {missing && overview && <MissingModal mounts={overview.mounts} initialId={missing.mid} onClose={()=>setMissing(null)}
           onDone={(path,receipt)=>{

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, Bot, Bookmark, ChevronDown, Ellipsis, FileSpreadsheet, FolderOutput, FolderPlus, LayoutGrid, Sparkles,
-  List, Moon, PanelLeft, RefreshCw, Search, SlidersHorizontal, Sun, X,
+  Command, List, Moon, PanelLeft, RefreshCw, Search, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
 import type { AgentConnection } from './agentTypes'
 import './agentWorkbench.css'
@@ -13,6 +13,7 @@ interface TopBarProps {
   filtered: boolean
   onOpenFilters: () => void
   onOpenSearchTools: () => void
+  onCommands: () => void
   onInventory: () => void
   onSearchChange: (val: string) => void
   viewMode: 'grid' | 'list'
@@ -44,7 +45,7 @@ export function TopBar({
   sortBy, sortDir, onSortChange, theme, onToggleTheme, onScanAll, scanning,
   onOpenMountModal, onOpenMirrorModal, health, hasMounts,
   onOpenAgent, onOpenAI, onInventory, agentConnection, pendingProposals,
-  narrow, sidebarOpen, onToggleSidebar, shortcutsEnabled, busy,
+  narrow, sidebarOpen, onToggleSidebar, shortcutsEnabled, busy, onCommands,
 }: TopBarProps) {
   const showFileControls = hasMounts && !health
   const inputRef = useRef<HTMLInputElement>(null)
@@ -99,7 +100,7 @@ export function TopBar({
         onToggleSidebar()
         return
       }
-      const find = mod ? e.key.toLowerCase() === 'k' : e.key === '/' && target !== inputRef.current
+      const find = !mod && e.key === '/' && target !== inputRef.current
       if (find && inputRef.current) {
         e.preventDefault()
         setMore(false)
@@ -131,9 +132,9 @@ export function TopBar({
               type="text"
               inputMode="search"
               autoComplete="off"
-              aria-keyshortcuts="Control+K Meta+K /"
+              aria-keyshortcuts="/"
               aria-label="搜索文件名、拼音全拼/首字母、路径、摘要、备注或标签"
-              title="搜索文件名、拼音、路径、摘要、备注或标签，也可粘贴资源管理器复制的多条带引号路径 (Ctrl+K 或 /)"
+              title="搜索文件名、拼音、路径、摘要、备注或标签，也可粘贴资源管理器复制的多条带引号路径 (/)"
               value={search}
               onPaste={(e) => {
                 const raw = e.clipboardData.getData('text/plain').trim()
@@ -164,7 +165,7 @@ export function TopBar({
                 <X size={15} />
               </button>
             ) : (
-              <kbd className="shell-key max-md:hidden">Ctrl K</kbd>
+              <kbd className="shell-key max-md:hidden">/</kbd>
             )}
             <button type="button" aria-haspopup="dialog" aria-label="高级筛选"
               title={filtered ? '编辑高级筛选' : '高级筛选'} onClick={onOpenFilters}
@@ -177,7 +178,11 @@ export function TopBar({
           <span className="truncate text-[13px] text-[var(--ink-secondary)]">拾序 · 本地档案库</span>
         )}
 
-        <div ref={menu} className="relative ml-auto shrink-0">
+        <button className="shell-button ml-auto shrink-0 max-lg:w-8 max-lg:px-0" onClick={onCommands}
+          title="命令面板 (Ctrl+K)" aria-label="命令面板" aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog">
+          <Command size={16} /><kbd className="shell-key max-lg:hidden">Ctrl K</kbd>
+        </button>
+        <div ref={menu} className="relative shrink-0">
           <button
             className="shell-icon sm:hidden"
             title="更多操作" aria-label="更多操作" aria-expanded={more} aria-controls="toolbar-actions"

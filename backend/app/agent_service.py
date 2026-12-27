@@ -12,6 +12,8 @@ from typing import Any
 from PIL import Image
 
 from .actions import ensure_entry_safe_path, export_mirror
+from .auto_tag_rules import list_auto_tag_rules
+from .version_families import list_families
 from .batch_undo import UNDO_SECONDS
 from .config import BASE_DIR, CATEGORY_META, DB_PATH, IS_FROZEN, TEXT_PREVIEW_EXTS
 from .db import Database
@@ -31,7 +33,7 @@ from .zip_preview import zip_preview
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "findex"
-SERVER_VERSION = "1.9.0"
+SERVER_VERSION = "2.0.0"
 
 _PROJECT_MANIFEST_FILES = (
     "README.md",
@@ -175,6 +177,26 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "无损健康体检报告",
         "description": "汇总重复文件组数、总浪费空间、最大文件 Top 10 与受保护折叠工程数量。",
         "inputSchema": _schema({"full": {"type": "boolean", "default": False}}),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+    },
+    {
+        "name": "findex_get_version_families",
+        "level": "L1",
+        "title": "版本家族与时间线",
+        "description": "按主干名与扩展名查询版本候选，每组列出最近 8 版。时间与快速指纹仅供参考。",
+        "inputSchema": _schema({
+            "mount_id": {"type": "integer", "minimum": 1},
+            "q": {"type": "string", "maxLength": 1024},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
+        }),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+    },
+    {
+        "name": "findex_list_auto_tag_rules",
+        "level": "L1",
+        "title": "本地自动打标规则",
+        "description": "只读列出本地规则、启用状态、作用范围与目标标签，不执行规则。",
+        "inputSchema": _schema({}),
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     },
     # ---------- L2 Zero-Intrusion Organization ----------
@@ -705,6 +727,15 @@ def _execute_mcp_tool_inner(
 
     if tool_name == "findex_list_mounts":
         return {"mounts": db.list_mounts()}
+
+    if tool_name == "findex_get_version_families":
+        return list_families(db, mount_id=int(args["mount_id"]) if "mount_id" in args else None,
+                             q=str(args.get("q", ""))[:1024], limit=max(1, min(int(args.get("limit", 10)), 100)),
+                             compact=True)
+
+    if tool_name == "findex_list_auto_tag_rules":
+        rules = list_auto_tag_rules(db)
+        return {"rules": rules, "total": len(rules)}
 
     if tool_name == "findex_search_entries":
         if "limit" in args:
