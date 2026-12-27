@@ -127,6 +127,7 @@ class BatchUndo:
             conn.executemany("""
                 DELETE FROM tags WHERE id=? AND name=? AND color=?
                 AND NOT EXISTS (SELECT 1 FROM entry_tags et WHERE et.tag_id=tags.id)
+                AND NOT EXISTS (SELECT 1 FROM auto_tag_rules r WHERE r.tag_id=tags.id)
                 AND NOT EXISTS (SELECT 1 FROM auto_tag_routes a WHERE a.tag_id=tags.id)
                 AND NOT EXISTS (SELECT 1 FROM saved_searches s
                                 WHERE json_extract(s.params, '$.tag_id')=tags.id)

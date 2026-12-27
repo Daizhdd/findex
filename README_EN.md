@@ -193,7 +193,9 @@ cd backend
 pytest -v
 ```
 
-The v1.8.0 Windows run passed 296 tests and skipped one directory symlink test. The production main bundle was 481.61 kB. With Playwright and Chrome installed, run `python scripts/check_folder_browser.py` from the repository root to exercise navigation, filters, exports and undo at 1360px and 390px using a temporary index and sample files.
+The v1.9.0 Windows run passed 321 tests and skipped one directory symlink test due to permissions. The production main bundle was 482.47 kB. With Playwright and Chrome installed, run `python scripts/check_auto_tag_rules.py` from the repository root to check editing, previews, tagging, undo, rescans and file timestamps at 1360px and 390px with a temporary index. Run `python scripts/check_folder_browser.py` for folder navigation checks.
+
+This run covered the source and production frontend build. It did not rebuild or overwrite `dist/Findex.exe`. Windows packaging is planned after merging into `main`.
 
 ---
 
@@ -248,10 +250,11 @@ findex/
 │   ├── desktop.py              # Native Windows WebView2 desktop launcher
 │   ├── requirements.txt
 │   ├── app/                    # FastAPI app, SQLite FTS5 DB, MCP server & 19 tools, SSE hub, discovery, previews, undo
-│   └── tests/                  # 23 test modules, 297 automated tests
+│   └── tests/                  # 24 test modules, 322 automated tests
 ├── frontend/
 │   └── src/                    # React 19 + Tailwind v4 workbench UI + Agent MCP Workbench & Proposal Inbox
 ├── scripts/
+│   ├── check_auto_tag_rules.py # Isolated rule, scan and undo checks with Playwright and Chrome
 │   ├── check_folder_browser.py # Isolated folder navigation checks with Playwright and Chrome
 │   └── create_mcp_benchmark_vault.py  # Reproducible 200-file messy vault generator for demos & benchmarks
 └── docs/
@@ -262,6 +265,15 @@ findex/
 ```
 
 ---
+
+## v1.9.0 · Custom local auto-tag rules
+
+Open **标签 → 自动规则 → 新建规则** in the sidebar and choose or create a target tag. For example, tag quarterly reports by choosing a mounted folder, entering `Finance/Reports`, listing `xlsx, pdf` as extensions and entering “quarterly” in the filename field.
+
+- Conditions combine with AND. Within a category or extension list, any selection matches. You can also filter by relative path, inclusive byte limits, files or folded projects. A subfolder requires a mount. Clear **含下级子目录** to match only its direct children.
+- **预览命中** uses a read-only index snapshot to show matches, new assignments, skipped assignments and up to 12 samples. Rules use local metadata only, with no file content reads or cloud API calls. Disabled mounts and missing entries are excluded.
+- **保存规则** enables matching during scans when the switch is on. To tag existing entries now, choose **保存并补标**, **立即运行** or **运行全部启用规则**. Overlapping rules add each entry/tag pair once and preserve manual assignments.
+- Use **Ctrl + Z** within 60 seconds to undo the latest manual run. An enabled rule can add the tag again on a later scan. Disabling or deleting a rule leaves existing tags intact. Merging tags and undoing a merge also redirect the rules. Referenced tags cannot be deleted directly.
 
 ## v1.8.0 · Browse indexed folders
 

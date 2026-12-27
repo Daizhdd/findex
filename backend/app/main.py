@@ -42,6 +42,7 @@ from .config import (
 from .db import Database
 from .document_jobs import DocumentJobs
 from .search_tools import router as search_router
+from .auto_tag_rules import router as auto_tag_router
 from .tag_library import router as tag_router
 from .inventory import router as inventory_router
 from .text_preview import preview_text
@@ -128,7 +129,7 @@ def create_app(
     app = FastAPI(
         title="拾序 · Findex API",
         description="零侵入本地智能文件索引与虚拟分类中心",
-        version="1.8.0",
+        version="1.9.0",
         lifespan=lifespan,
     )
 
@@ -136,6 +137,7 @@ def create_app(
     app.include_router(ai_router(assistant))
     app.include_router(search_router(db, documents))
     app.include_router(tag_router(db, event_hub))
+    app.include_router(auto_tag_router(db, event_hub))
     app.include_router(inventory_router(db))
     app.include_router(transfer_router(db, event_hub))
     app.include_router(missing_router(db, event_hub))

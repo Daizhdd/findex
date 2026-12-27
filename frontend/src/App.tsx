@@ -26,6 +26,7 @@ import type { EntryItem, NavSection, OverviewData, SmartCollection } from './typ
 import { CATEGORY_STYLE, formatBytes } from './utils'
 
 const AgentWorkbenchModal = lazy(() => import('./components/AgentWorkbenchModal').then(m => ({ default: m.AgentWorkbenchModal })))
+const AutoTagRulesModal = lazy(() => import('./components/AutoTagRulesModal'))
 const TagLibrary = lazy(() => import('./components/TagLibrary').then(m => ({default:m.TagLibrary})))
 const InventoryModal = lazy(() => import('./components/InventoryModal').then(m => ({default:m.InventoryModal})))
 const SpaceReport = lazy(() => import('./components/SpaceReport').then(m => ({default:m.SpaceReport})))
@@ -95,6 +96,7 @@ export default function App() {
   const [showTags,setShowTags] = useState(false)
   const [transfer,setTransfer]=useState<{mid?:number}|null>(null)
   const [missing,setMissing]=useState<{mid?:number}|null>(null)
+  const [showRules, setShowRules] = useState(false)
   const [tagUndo,setTagUndo] = useState<TagUndo|null>(null)
   const [inventory,setInventory] = useState<{state:SearchState;total:number;selected:number[];label:string}|null>(null)
   const [noteIds,setNoteIds] = useState<number[]|null>(null)
@@ -618,7 +620,7 @@ export default function App() {
     if (syncQuickLook) setQuickLookEntry(entries[next])
   }, [entries, quickLookEntry, selectedEntry])
 
-  const shortcutsEnabled = !missing && !transfer && !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
+  const shortcutsEnabled = !missing && !transfer && !showRules && !showTags && !inventory && !toolsTab && !noteIds && !aiIds && !showAgent && !showFilters && !showMountModal && !showDiscoveryModal && !collectionEditor && !showMirrorModal && !quickLookEntry && !mobileNav
   useEffect(() => {
     if (!shortcutsEnabled) return
     const keydown = (e: KeyboardEvent) => {
@@ -746,6 +748,7 @@ export default function App() {
         <Sidebar
           onMissing={mid=>{setMobileNav(false);setMissing({mid})}}
           onTransfer={mid=>{setMobileNav(false);setTransfer({mid})}}
+          onAutoRules={() => { setMobileNav(false); setShowRules(true) }}
           onManageTags={()=>{setMobileNav(false);setShowTags(true)}}
           saved={saved}
           onApplySearch={applySearch}
@@ -1062,6 +1065,15 @@ export default function App() {
           }}/>}
         {inventory && <InventoryModal {...inventory} onClose={()=>setInventory(null)}
           onDone={()=>{setInventory(null);notify('已生成 CSV 清单，请查看下载')}}/>}
+        {showRules && overview && <AutoTagRulesModal data={overview}
+          onClose={() => setShowRules(false)}
+          onUpdate={() => void fetchOverview()}
+          onDone={result => {
+            setShowRules(false)
+            if (result.changed) showReceipt('自动规则补标', result.updated, result)
+            else notify('没有需要补标的档案')
+            void refreshAll()
+          }} />}
         {showTags && <TagLibrary tags={overview?.tags ?? []} focus={activeNav.type==='tag'?activeNav.tagId:undefined}
           undo={tagUndo} onClose={()=>setShowTags(false)} onUpdate={(next,source,target)=>{
             setTagUndo(next)

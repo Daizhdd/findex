@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity, ArchiveRestore, Bookmark, ChartPie, ChevronDown, Copy, Ellipsis, FileSearch, Folder, FolderPlus, Folders, Library,
-  Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
+  ListFilter, Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData, SmartCollection } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatRelativeTime } from '../utils'
@@ -13,6 +13,7 @@ interface SidebarProps {
   onMissing: (mid:number)=>void
   onTransfer: (mid?:number)=>void
   onManageTags: () => void
+  onAutoRules: () => void
   saved: Saved[]
   onApplySearch: (state: SearchState) => void
   onManageSearch: () => void
@@ -67,7 +68,7 @@ function sameNav(a: NavSection, b: NavSection) {
 export function Sidebar({
   onMissing,
   onTransfer,
-  onManageTags,
+  onManageTags, onAutoRules,
   saved, onApplySearch, onManageSearch,
   overview, activeNav, onSelectNav, onOpenMountModal, onOpenDiscoveryModal, onOpenCollectionModal,
   onScanMount, onUpdateMountSync, onDeleteMount, onDeleteCollection, scanningMountId, isScanningAll, onDismiss,
@@ -294,6 +295,7 @@ export function Sidebar({
         </Group>
 
           <Group title="标签" action={<button className="shell-icon size-7" title="标签管理" aria-label="标签管理" onClick={onManageTags}><Pencil size={15}/></button>}>
+            <button className="nav-row" onClick={onAutoRules}><ListFilter size={15} />自动规则</button>
             {!tags.length && <button className="nav-row" onClick={onManageTags}><Plus size={14}/>新建标签</button>}
             <div className="flex flex-wrap gap-1.5 px-2 pt-1">
               {tags.map((tag) => (
