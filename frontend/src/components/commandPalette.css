@@ -1,0 +1,16 @@
+.fx-commands > .fx-panel { max-width: 620px; height: min(580px, 84dvh); }
+.fx-commands input { flex: 1; min-width: 0; font-size: 15px; background: none; }
+.fx-commands .fx-panel input:focus-visible { outline: none; }
+.fx-commands .fx-header:focus-within { border-color: var(--accent); }
+.fx-commands .fx-scroll { padding: 0 8px 12px; }
+.fx-commands h3 { margin: 14px 11px 5px; color: var(--ink-muted); font-size: 11.5px; font-weight: 600; }
+.fx-commands [role=option] {
+  display: flex; align-items: center; gap: 12px; padding: 9px 12px; width: 100%;
+  border-radius: 8px; cursor: pointer; text-align: left; color: var(--ink-secondary);
+}
+.fx-commands [role=option] span { flex: 1; min-width: 0; }
+.fx-commands [role=option] b, .fx-commands small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.fx-commands [role=option] b { font-weight: 500; }
+.fx-commands small { color: var(--ink-muted); font-size: 12px; }
+.fx-commands [aria-selected=true] { background: var(--accent-soft); color: var(--accent); }
+.fx-commands p { text-align: center; padding: 42px 10px; color: var(--ink-muted); }

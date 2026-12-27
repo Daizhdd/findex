@@ -27,7 +27,7 @@
   <a href="https://github.com/Daizhdd/findex/actions/workflows/checks.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/Daizhdd/findex/checks.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
   </a>
-  <img src="https://img.shields.io/badge/MCP-19%20Tools%20%28stdio%29-7C3AED?style=flat-square" alt="MCP 19 Tools" />
+  <img src="https://img.shields.io/badge/MCP-21%20Tools%20%28stdio%29-7C3AED?style=flat-square" alt="MCP 21 Tools" />
   <img src="https://img.shields.io/badge/Python-3.11+-2B6294?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/FastAPI-Backend-2D7554?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20Tailwind%20v4-C5522D?style=flat-square&logo=react&logoColor=white" alt="React 19" />
@@ -49,6 +49,18 @@
 
 ---
 
+## v2.0.0 · Version families, read-only comparisons and command palette
+
+Open **版本家族** in the sidebar to see files such as `Contract_draft.docx`, `Contract_v2.3.docx` and `Contract_final.docx` together, even across mounted folders.
+
+1. Filter by mount or category and search by family name, filename or path. Findex groups active single files from enabled mounts by normalized stem and extension using one local index snapshot. It recommends the most recently modified file, breaking ties by size and then ID. Historical bytes include all other members.
+2. Select two versions and choose **只读对比**. Swap sides or show changes only. Each side uses up to 400 lines from the first 64 KiB of text or CSV/TSV, or from the visible Office preview. Clipped comparisons are flagged. Other formats fall back to paths, sizes, timestamps and annotations. Names and quick fingerprints are hints. For files over 64 KiB, the middle can differ even when the fingerprint matches.
+3. **一键标记** stars the recommendation, adds the current-version tag and labels the remaining files as historical. The adjacent arrow lets you pick a different version, customize tags or skip a tag by leaving it blank. Existing marks stay intact. Undo the last batch with `Ctrl + Z` within 60 seconds. Original files stay untouched.
+
+Press **`Ctrl / Cmd + K`** in the workbench to find tools, folders, collections, tags, saved searches or files. Use the arrow keys and Enter to run a command or open Quick Look on one of up to six matching entries. Press Esc to dismiss.
+
+**MCP Server 2.0** keeps all 19 existing tools and adds two read-only L1 queries, `findex_get_version_families` and `findex_list_auto_tag_rules`. Reconnect your client after upgrading. See the [MCP contracts](./docs/MCP_ARCHITECTURE.md).
+
 ## Why Findex?
 
 Most automatic file organizers physically move or rename files on disk—which quickly breaks relative imports in codebases, unlinks media assets in video/3D projects, separates `.exe` binaries from their `.dll` files, and leaves dead shortcuts behind.
@@ -63,7 +75,7 @@ Most automatic file organizers physically move or rename files on disk—which q
 | **Real-Time Sync** | Requires manual re-runs | **Built-in Watchdog listener auto-syncs local changes** |
 | **OS File Explorer View** | Mutates original folder layout | **Previewable lossless mirror export via `.lnk` shortcuts or hardlinks** |
 | **Distribution** | Heavy runtime or manual setup | **Portable single-file Windows EXE (native WebView2) & local web console** |
-| **AI Agent Control** | Raw shell scans burn tokens and risk `rm` accidents | **Built-in standard MCP Server (`Findex.exe --mcp`), 19 tiered safe tools + live desktop SSE + Human Approval Inbox** |
+| **AI Agent Control** | Raw shell scans burn tokens and risk `rm` accidents | **Built-in standard MCP Server (`Findex.exe --mcp`), 21 tiered safe tools + live desktop SSE + Human Approval Inbox** |
 
 ---
 
@@ -72,7 +84,7 @@ Most automatic file organizers physically move or rename files on disk—which q
 `v1.0.0` ships a zero-dependency standard **MCP (Model Context Protocol) JSON-RPC 2.0 over stdio** server right inside the single portable **`Findex.exe`** (`Findex.exe --mcp` or `python -m app.mcp_server`). Connect **Claude Code, Cursor, T3 Code, Antigravity, Codex**, or any MCP client without buying extra API keys:
 
 - **3-Tier Safety Model (Zero Original File Mutation)**:
-  - **L1 Read-Only Perception (10 tools)**: Instant FTS5 search, token-budgeted read-only excerpts for text/code, Office (`.docx/.xlsx/.pptx`), `.zip` trees, folded project `README`s, and image dimensions (enforcing symlink/reparse checks and enabled-mount boundaries), plus exact SHA-256 duplicate & space checkups.
+  - **L1 Read-Only Perception (12 tools)**: Instant FTS5 search, token-budgeted read-only excerpts for text/code, Office (`.docx/.xlsx/.pptx`), `.zip` trees, folded project `README`s, and image dimensions (enforcing symlink/reparse checks and enabled-mount boundaries), plus duplicate and space reports, version timelines and local auto-tag rules.
   - **L2 Zero-Intrusion Organization (7 tools)**: Batch tagging, batch summary notes (updating Pinyin + FTS5 indexes), batch starring, dynamic Smart Collections, and preview-only lossless mirrors—fully audited with **60-second `Ctrl + Z` / `findex_undo_last_batch` undo**.
   - **L3 Human Approval Inbox (2 tools)**: Agents submit structured multi-step organization and duplicate-review plans via `findex_submit_organization_plan` straight into the desktop inbox for one-click **Apply**, **Reject**, or **field-level conflict-safe Revert** (verifying file identity and preserving subsequent manual edits).
 - **Live Desktop SSE Sync**: When Findex desktop is open, MCP proxies through a scoped loopback token (`runtime.json`, owner-only ACL, no system proxies, no 3xx redirects, `request_id` write idempotency) so tags, notes, collections, and proposal badges appear live in the UI. When closed, it seamlessly operates directly on portable `data/findex.db`.
@@ -193,7 +205,7 @@ cd backend
 pytest -v
 ```
 
-The v1.9.0 Windows run passed 321 tests and skipped one directory symlink test due to permissions. The production main bundle was 482.47 kB. With Playwright and Chrome installed, run `python scripts/check_auto_tag_rules.py` from the repository root to check editing, previews, tagging, undo, rescans and file timestamps at 1360px and 390px with a temporary index. Run `python scripts/check_folder_browser.py` for folder navigation checks.
+The v2.0.0 Windows run passed 360 tests and skipped one directory symlink test due to permissions. The production main bundle was 485.63 kB. After building the frontend, use Playwright and Chrome to run `python scripts/check_v2_release.py` from the repository root. It checks grouping, text and Word comparisons, marking, undo, command navigation, Quick Look, themes and file and folder timestamps at 1360px and 390px with a temporary index. For local rules and folder navigation, use `scripts/check_auto_tag_rules.py` and `scripts/check_folder_browser.py`.
 
 This run covered the source and production frontend build. It did not rebuild or overwrite `dist/Findex.exe`. Windows packaging is planned after merging into `main`.
 
@@ -203,7 +215,8 @@ This run covered the source and production frontend build. It did not rebuild or
 
 | Shortcut | Action |
 | :--- | :--- |
-| `/` or `Ctrl + K` | Focus search (filenames, Chinese Pinyin full/initials, paths, notes, tags) |
+| `Ctrl / Cmd + K` | Toggle the command palette. Use arrows, Enter and Esc to navigate. |
+| `/` | Focus search (filenames, Chinese Pinyin full/initials, paths, notes, tags) |
 | `Ctrl + B` | Toggle sidebar |
 | `Enter` | From search, jump to the first result; on a file, open details |
 | Arrow keys, `Home` / `End` | Move focus or jump to the first / last loaded item |
@@ -249,7 +262,7 @@ findex/
 ├── backend/
 │   ├── desktop.py              # Native Windows WebView2 desktop launcher
 │   ├── requirements.txt
-│   ├── app/                    # FastAPI app, SQLite FTS5 DB, MCP server & 19 tools, SSE hub, discovery, previews, undo
+│   ├── app/                    # FastAPI app, SQLite FTS5 DB, MCP server & 21 tools, SSE hub, discovery, previews, undo
 │   └── tests/                  # 24 test modules, 322 automated tests
 ├── frontend/
 │   └── src/                    # React 19 + Tailwind v4 workbench UI + Agent MCP Workbench & Proposal Inbox
@@ -349,6 +362,7 @@ Right-click the tray icon to enable close-to-tray or sign-in startup. Both are o
 - [x] API-based summaries, tag review, optional automatic tagging and per-batch rollback
 - [x] Two-character Chinese search index, independent search snapshots and incremental sync for file edits
 - [x] Opt-in local document search, saved queries, cross-page selection and reversible batch notes
+- [x] Version families, read-only comparisons, command palette and MCP Server 2.0 with 21 tools
 
 ---
 

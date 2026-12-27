@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity, ArchiveRestore, Bookmark, ChartPie, ChevronDown, Copy, Ellipsis, FileSearch, Folder, FolderPlus, Folders, Library,
-  ListFilter, Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
+  History, ListFilter, Pencil, Plus, RefreshCw, Sparkles, Star, Tag, Trash2, X,
 } from 'lucide-react'
 import type { NavSection, OverviewData, SmartCollection } from '../types'
 import { CATEGORY_STYLE, formatBytes, formatRelativeTime } from '../utils'
@@ -162,6 +162,7 @@ export function Sidebar({
           {row({ type: 'all' }, '全部档案', <Library size={17} />, stats?.total_entries)}
           {row({ type: 'starred' }, '星标收藏', <Star size={17} />, stats?.starred_count)}
           {row({ type: 'space' }, '空间分析', <ChartPie size={17} />)}
+          {row({ type: 'versions' }, '版本家族', <History size={17} />)}
           {row({ type: 'health' }, '无损体检', <Activity size={17} />)}
           {!!mounts.length && <button className="nav-row" onClick={()=>onTransfer()}>
             <ArchiveRestore size={17}/>备份与迁移

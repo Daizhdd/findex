@@ -231,6 +231,11 @@ def _evaluate(db, conn, items, *, applying=False):
     }, pending
 
 
+def list_auto_tag_rules(db):
+    with db.read_snapshot() as conn:
+        return _load(conn)
+
+
 def router(db, hub):
     api = APIRouter(prefix="/api/auto-tag-rules")
 
@@ -242,8 +247,7 @@ def router(db, hub):
 
     @api.get("")
     def list_rules():
-        with db.read_snapshot() as conn:
-            return _load(conn)
+        return list_auto_tag_rules(db)
 
     @api.post("")
     def create(body: Create):

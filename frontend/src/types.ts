@@ -196,3 +196,4 @@ export type NavSection =
   | { type: 'mount'; mountId: number; folder?: string; folderRecursive?: boolean }
   | { type: 'health' }
   | { type: 'space' }
+  | { type: 'versions' }
