@@ -69,7 +69,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "获取索引总览",
         "description": "获取本机已挂载目录统计、分类数量、标签总数、智能合集和待审批提案数量（极省 Token 的第一步）。",
         "inputSchema": _schema({}),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_list_mounts",
@@ -77,7 +77,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "列出挂载目录",
         "description": "列出所有已挂载的本地文件夹及其同步模式、文件数、工程数与最后扫描状态。",
         "inputSchema": _schema({}),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_search_entries",
@@ -105,7 +105,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
                 "offset": {"type": "integer", "minimum": 0, "default": 0},
             }
         ),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_get_entry_detail",
@@ -113,7 +113,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "读取条目元信息",
         "description": "获取单个文件或折叠工程的完整索引元信息（路径、大小、时间、标签、备注等）。",
         "inputSchema": _schema({"entry_id": {"type": "integer"}}, required=["entry_id"]),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_read_file_preview",
@@ -127,7 +127,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["entry_id"],
         ),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_list_tags",
@@ -135,7 +135,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "列出全部标签",
         "description": "查看现有虚拟标签及其关联文件数量。",
         "inputSchema": _schema({}),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_list_collections",
@@ -143,7 +143,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "列出智能合集",
         "description": "查看所有动态智能合集的名称、规则与实时命中数。",
         "inputSchema": _schema({}),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_get_duplicates",
@@ -156,7 +156,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
             }
         ),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_get_large_files",
@@ -169,7 +169,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
                 "include_projects": {"type": "boolean", "default": False},
             }
         ),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_get_health_summary",
@@ -177,7 +177,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "无损健康体检报告",
         "description": "汇总重复文件组数、总浪费空间、最大文件 Top 10 与受保护折叠工程数量。",
         "inputSchema": _schema({"full": {"type": "boolean", "default": False}}),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_get_version_families",
@@ -189,7 +189,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             "q": {"type": "string", "maxLength": 1024},
             "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
         }),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_list_auto_tag_rules",
@@ -197,7 +197,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "本地自动打标规则",
         "description": "只读列出本地规则、启用状态、作用范围与目标标签，不执行规则。",
         "inputSchema": _schema({}),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     # ---------- L2 Zero-Intrusion Organization ----------
     {
@@ -212,7 +212,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["name"],
         ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_batch_tag",
@@ -228,7 +228,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["entry_ids"],
         ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
     },
     {
         "name": "findex_batch_note",
@@ -243,7 +243,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["entry_ids", "note"],
         ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
     },
     {
         "name": "findex_batch_star",
@@ -257,7 +257,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["entry_ids", "starred"],
         ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
     },
     {
         "name": "findex_create_or_update_collection",
@@ -273,7 +273,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["name", "rules"],
         ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "findex_preview_mirror_export",
@@ -296,7 +296,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["target_dir"],
         ),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
     },
     {
         "name": "findex_undo_last_batch",
@@ -304,7 +304,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
         "title": "撤销上次批量整理",
         "description": "使用最近一次批量操作返回的 undo_token 立即回滚标签、备注或星标改动。",
         "inputSchema": _schema({"token": {"type": "string", "minLength": 1}}, required=["token"]),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
     },
     # ---------- L3 Human Approval Proposals ----------
     {
@@ -328,7 +328,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
             },
             required=["title", "actions"],
         ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     },
     {
         "name": "findex_list_proposals",
@@ -341,7 +341,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
             }
         ),
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
 ]
 

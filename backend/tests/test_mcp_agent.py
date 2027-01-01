@@ -169,6 +169,9 @@ def test_l1_read_only_previews_and_zero_intrusion(workspace) -> None:
     by_name = {it["name"]: it["id"] for it in search_res["items"]}
     assert {"notes.md", "contract.docx", "bundle.zip", "banner.png", "demo_repo"} <= set(by_name)
 
+    detail = execute_mcp_tool(db, "findex_get_entry_detail", {"entry_id": by_name["notes.md"]})
+    assert detail["name"] == "notes.md" and detail["mount_id"] == workspace["mount"]["id"]
+
     md_prev = execute_mcp_tool(db, "findex_read_file_preview", {"entry_id": by_name["notes.md"], "max_chars": 500})
     assert md_prev["kind"] == "text"
     assert "季度计划" in md_prev["content"]
@@ -203,6 +206,41 @@ def test_l1_read_only_previews_and_zero_intrusion(workspace) -> None:
     # Verify zero intrusion: every original file is byte-for-byte untouched.
     after_files = {p.name: p.read_bytes() for p in src.iterdir() if p.is_file()}
     assert after_files == before_files
+
+
+def test_mcp_large_files_and_health_summary(workspace) -> None:
+    server = FindexMcpServer(db_path=workspace["db_path"], enable_live_proxy=False)
+    files = [p for p in workspace["src"].iterdir() if p.is_file()]
+    sizes = sorted((p.stat().st_size for p in files), reverse=True)
+    largest = server.call_tool("findex_get_large_files", {"limit": 2})["items"]
+    assert [item["size"] for item in largest] == sizes[:2]
+    assert all(not item["is_project"] for item in largest)
+
+    health = server.call_tool("findex_get_health_summary", {"full": True})
+    assert health["duplicate_group_count"] == 1
+    assert health["total_wasted_size"] == (workspace["src"] / "dup_a.txt").stat().st_size
+    assert [item["size"] for item in health["largest_files"]] == sizes
+    assert health["protected_project_count"] == 1
+    assert health["protected_projects_sample"][0]["name"] == "demo_repo"
+
+
+def test_mcp_tag_reuse_and_batch_star_undo(workspace) -> None:
+    server = FindexMcpServer(db_path=workspace["db_path"], enable_live_proxy=False)
+    tag = server.call_tool("findex_create_tag", {"name": "待归档", "color": "#123456"})
+    reused = server.call_tool("findex_create_tag", {"name": "待归档"})
+    assert reused["id"] == tag["id"] and reused["color"] == "#123456"
+    tags = server.call_tool("findex_list_tags", {})["tags"]
+    assert [t["id"] for t in tags if t["name"] == "待归档"] == [tag["id"]]
+
+    entries = server.call_tool("findex_search_entries", {"q": "dup_"})["items"]
+    ids = [entry["id"] for entry in entries]
+    assert len(ids) == 2 and not any(entry["starred"] for entry in entries)
+    result = server.call_tool("findex_batch_star", {"entry_ids": ids, "starred": True})
+    assert result["changed"] == 2 and result["undo_token"]
+    assert all(workspace["db"].get_entry(i)["starred"] for i in ids)
+    undo = server.call_tool("findex_undo_last_batch", {"token": result["undo_token"]})
+    assert undo["restored"] == 2 and undo["skipped"] == 0
+    assert not any(workspace["db"].get_entry(i)["starred"] for i in ids)
 
 
 def test_l2_batch_organize_and_undo_with_live_revision(workspace) -> None:
@@ -285,6 +323,10 @@ def test_l2_batch_organize_and_undo_with_live_revision(workspace) -> None:
     )
     assert c2["id"] == c1["id"]
     assert c2["count"] == 1
+    collections = execute_mcp_tool(db, "findex_list_collections", {})["collections"]
+    matching = [c for c in collections if c["name"] == c1["name"]]
+    assert len(matching) == 1 and matching[0]["id"] == c1["id"]
+    assert matching[0]["count"] == 1 and matching[0]["description"] == "仅 Markdown"
 
     # Mirror preview must NEVER write files to disk even if caller passes preview=False
     mirror_dir = workspace["tmp_path"] / "mirror_out"
@@ -337,6 +379,10 @@ def test_l3_proposal_apply_revert_and_reject_lifecycle(workspace) -> None:
     )
     assert proposal["status"] == "pending"
     assert client.get("/api/agent/proposals").json()["pending_count"] == 1
+    pending = execute_mcp_tool(db, "findex_list_proposals", {"status": "pending"})
+    assert pending["pending_count"] == 1
+    assert [p["id"] for p in pending["items"]] == [proposal["id"]]
+    assert not db.get_entry(note_id)["starred"]
 
     # Apply proposal
     applied_resp = client.post(f"/api/agent/proposals/{proposal['id']}/apply", headers=SAME_ORIGIN)
@@ -387,9 +433,31 @@ def test_l3_proposal_apply_revert_and_reject_lifecycle(workspace) -> None:
     assert rej.status_code == 200
     assert rej.json()["proposal"]["status"] == "rejected"
     assert rej.json()["proposal"]["applied_result"]["rejected_reason"] == "暂时不需要"
+    rejected = execute_mcp_tool(db, "findex_list_proposals", {"status": "rejected"})
+    assert rejected["pending_count"] == 0
+    assert [p["id"] for p in rejected["items"]] == [p2["id"]]
 
     # Re-applying a rejected proposal returns 409
     assert client.post(f"/api/agent/proposals/{p2['id']}/apply", headers=SAME_ORIGIN).status_code == 409
+
+
+def test_mcp_tool_annotations(workspace) -> None:
+    server = FindexMcpServer(db_path=workspace["db_path"], enable_live_proxy=False)
+    response = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    tools = response["result"]["tools"]
+    overwrite = {
+        "findex_batch_tag", "findex_batch_note", "findex_batch_star",
+        "findex_create_or_update_collection", "findex_undo_last_batch",
+    }
+    writes = overwrite | {"findex_create_tag", "findex_submit_organization_plan"}
+    repeatable_writes = {"findex_create_tag", "findex_create_or_update_collection"}
+    assert {t["name"] for t in tools} == {t["name"] for t in MCP_TOOLS_CATALOG}
+    for tool in tools:
+        name, hints = tool["name"], tool["annotations"]
+        assert hints["readOnlyHint"] is (name not in writes), name
+        assert hints["destructiveHint"] is (name in overwrite), name
+        assert hints["idempotentHint"] is (name not in writes or name in repeatable_writes), name
+        assert hints["openWorldHint"] is (name == "findex_preview_mirror_export"), name
 
 
 def test_mcp_stdio_jsonrpc_protocol_and_subprocess(workspace) -> None:

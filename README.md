@@ -156,6 +156,8 @@ Windows 版双击托盘图标可恢复窗口，右键可选关闭驻留或登录
 
 ## AI Agent 零侵入操作台（MCP）
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/daizhdd-findex-h3kwdd?v=e05a47badd6bdea648ad3938ecdbe0ff)](https://m8ven.ai/mcp/daizhdd-findex-h3kwdd?s=readme)
+
 `v1.0.0` 内置零依赖标准 **MCP（Model Context Protocol）JSON-RPC 2.0 over stdio** 服务端，单个便携 **`Findex.exe`** 同时兼任桌面工作台与 MCP Server（`Findex.exe --mcp` / `python -m app.mcp_server`），可无缝接入 **Claude Code / Cursor / T3 Code / Antigravity / Codex** 等任意支持 MCP 的客户端：
 
 - **三级安全权限模型（绝不越权删改原文件）**：
